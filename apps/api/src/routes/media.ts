@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { AccessToken } from "livekit-server-sdk";
 import { createHash } from "node:crypto";
 
+import { prisma } from "../../../../packages/db/src/index.js";
+
 import type { AuthService } from "../services/auth-service.js";
 
 interface TurnTlsOverride {
@@ -36,6 +38,11 @@ export async function mediaRoutes(app: FastifyInstance, authService: AuthService
 
     try {
       const roomName = requireString(body.slug, "slug");
+
+      if (!(await canJoinRoomMedia(roomName, account.id))) {
+        return reply.code(403).send({ error: "Join the room with the correct password before entering." });
+      }
+
       const participantName = optionalString(body.participantName) ?? account.displayName;
       const participantIdentity = buildMediaParticipantIdentity(account.id, sessionToken);
       const accessToken = new AccessToken(livekitApiKey, livekitApiSecret, {
@@ -68,6 +75,24 @@ export async function mediaRoutes(app: FastifyInstance, authService: AuthService
       });
     }
   });
+}
+
+/** A password-protected room only shares voice and video with accounts that entered its password. */
+async function canJoinRoomMedia(slug: string, accountId: string): Promise<boolean> {
+  const room = await prisma.room.findUnique({
+    where: { slug },
+    select: { adminId: true, passwordHash: true, runtimeState: true },
+  });
+
+  if (!room?.passwordHash || room.adminId === accountId) {
+    return true;
+  }
+
+  const runtimeState = room.runtimeState as { joinedViewerAccountIds?: unknown; table?: { players?: Array<{ accountId?: unknown }> } } | null;
+  const joinedAccountIds = Array.isArray(runtimeState?.joinedViewerAccountIds) ? runtimeState.joinedViewerAccountIds : [];
+
+  return joinedAccountIds.includes(accountId)
+    || (runtimeState?.table?.players ?? []).some((player) => player.accountId === accountId);
 }
 
 function buildMediaParticipantIdentity(accountId: string, sessionToken: string): string {

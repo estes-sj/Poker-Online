@@ -44,6 +44,8 @@ export class PrismaAuthService implements AuthService {
       throw new Error("Password must contain at least 8 characters.");
     }
 
+    await this.assertUsernameAvailable(username);
+
     try {
       const user = await this.database.user.create({
         data: {
@@ -279,6 +281,8 @@ export class PrismaAuthService implements AuthService {
       throw new Error("Password must contain at least 8 characters.");
     }
 
+    await this.assertUsernameAvailable(username, account.id);
+
     try {
       const user = await this.database.user.update({
         where: { id: account.id },
@@ -307,6 +311,28 @@ export class PrismaAuthService implements AuthService {
       }
 
       throw error instanceof Error ? error : new Error("Unable to upgrade this account.");
+    }
+  }
+
+  /**
+   * Sign-in and the site admin check both match usernames without regard to case, so a name that
+   * differs only by case, or that looks like an email address, could stand in for another account.
+   */
+  private async assertUsernameAvailable(username: string, ownAccountId?: string): Promise<void> {
+    if (username.includes("@")) {
+      throw new Error("Username cannot contain @.");
+    }
+
+    const existingUser = await this.database.user.findFirst({
+      where: {
+        username: { equals: username, mode: "insensitive" },
+        ...(ownAccountId ? { NOT: { id: ownAccountId } } : {}),
+      },
+      select: { id: true },
+    });
+
+    if (existingUser) {
+      throw new Error("Username is already taken.");
     }
   }
 
