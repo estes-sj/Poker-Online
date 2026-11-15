@@ -2800,6 +2800,12 @@ export class PrismaRoomRegistry implements RoomRegistry {
     });
     const participantByUserId = new Map(participantRecords.map((participant) => [participant.userId, participant]));
     const winningsByUserId = new Map(table.lastCompletedHand.winners.map((winner) => [winner.accountId, winner.amountWon]));
+    // Summed from the action log, because the previous table state misses the chips of the action that ended the hand.
+    const contributionByUserId = new Map<string, number>();
+
+    for (const action of table.lastCompletedHand.actions) {
+      contributionByUserId.set(action.actorAccountId, (contributionByUserId.get(action.actorAccountId) ?? 0) + action.amount);
+    }
     const persistedHandResults = Object.keys(completedHand.holeCards)
       .map((accountId) => {
         const participant = participantByUserId.get(accountId);
@@ -2812,7 +2818,7 @@ export class PrismaRoomRegistry implements RoomRegistry {
         return {
           accountId,
           participantId: participant.id,
-          netChips: (winningsByUserId.get(accountId) ?? 0) - (completedHand.contributions[accountId] ?? 0),
+          netChips: (winningsByUserId.get(accountId) ?? 0) - (contributionByUserId.get(accountId) ?? 0),
           finalStack: player.stack,
           holeCards: completedHand.holeCards[accountId],
         };
