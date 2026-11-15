@@ -721,7 +721,7 @@ export function buildGameServer() {
     if (pendingRunItTwiceBotAccountId) {
       const remainingVoteMs = getRemainingRunItTwiceVoteMs(snapshot);
 
-      if (remainingVoteMs === null || remainingVoteMs <= 0) {
+      if (remainingVoteMs !== null && remainingVoteMs <= 0) {
         turnTimeoutTimers.set(slug, setTimeout(() => {
           turnTimeoutTimers.delete(slug);
           void executeRunItTwiceVoteTimeout(slug);
@@ -729,10 +729,11 @@ export function buildGameServer() {
         return;
       }
 
+      // No vote clock (decision timer off): the bot still has to vote or the hand never resolves.
       turnTimeoutTimers.set(slug, setTimeout(() => {
         turnTimeoutTimers.delete(slug);
         void executeBotRunItTwiceDecision(slug);
-      }, Math.min(BOT_ACTION_DELAY_MS, remainingVoteMs)));
+      }, Math.min(BOT_ACTION_DELAY_MS, remainingVoteMs ?? BOT_ACTION_DELAY_MS)));
       return;
     }
 

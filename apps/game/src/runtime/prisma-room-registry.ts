@@ -122,6 +122,34 @@ const DEFAULT_MAX_BUY_IN_PERCENTAGE = 50;
 const DEFAULT_SUGGESTED_GESTURE_PROMPT_PROBABILITY = 0.5;
 const DEFAULT_BOT_SUGGESTED_GESTURE_REACTION_PROBABILITY = 0.5;
 
+const ROOM_WRITE_METHODS = [
+  "joinRoom",
+  "seatPlayer",
+  "seatBot",
+  "setReady",
+  "setSittingOut",
+  "leaveSeat",
+  "postReaction",
+  "setGesture",
+  "postChatMessage",
+  "rebuyPlayer",
+  "decideSeatRequest",
+  "decideRebuyRequest",
+  "updateAdminOptions",
+  "setRoomPaused",
+  "stopRoom",
+  "archiveRoom",
+  "removePlayer",
+  "revealCards",
+  "setPlayerConnection",
+  "cleanupBustedPlayers",
+  "startHand",
+  "actOnHand",
+  "submitRunItTwiceDecision",
+  "expirePendingRunItTwiceDecision",
+  "resolvePendingRunItTwiceDecision",
+] as const satisfies ReadonlyArray<keyof RoomRegistry>;
+
 type PrismaClientLike = PrismaClient;
 type PrismaTransactionClient = Omit<PrismaClientLike, "$on" | "$connect" | "$disconnect" | "$use" | "$transaction" | "$extends">;
 type RankingRecalculationClient = Pick<PrismaClientLike, "clubLedgerEntry" | "userRanking">;
@@ -301,7 +329,33 @@ export class PrismaRoomRegistry implements RoomRegistry {
     private readonly onRoomUpdated?: (slug: string) => Promise<void> | void,
     private readonly onRoomsDeleted?: (slugs: string[]) => Promise<void> | void,
     private readonly database: PrismaClientLike = prisma
-  ) {}
+  ) {
+    // Each room is one JSON blob that is read, changed and written back, so two writers that
+    // overlap would silently drop one change (for example a chat message undoing a bet).
+    for (const method of ROOM_WRITE_METHODS) {
+      const original = (this[method] as (input: never) => Promise<RoomSnapshot>).bind(this);
+
+      (this as Record<typeof method, unknown>)[method] = (input: string | { slug: string }) => this.withRoomLock(
+        typeof input === "string" ? input : input.slug,
+        () => original(input as never),
+      );
+    }
+  }
+
+  // shortcut: the lock lives in this process, use a database row lock if the game service ever runs as more than one instance.
+  private readonly roomLocks = new Map<string, Promise<unknown>>();
+
+  private withRoomLock<T>(slug: string, task: () => Promise<T>): Promise<T> {
+    const result = (this.roomLocks.get(slug) ?? Promise.resolve()).then(task);
+    const settled = result.catch(() => undefined).then(() => {
+      if (this.roomLocks.get(slug) === settled) {
+        this.roomLocks.delete(slug);
+      }
+    });
+
+    this.roomLocks.set(slug, settled);
+    return result;
+  }
 
   async createRoom(input: CreateRoomRequest): Promise<RoomSnapshot> {
     const slug = await this.allocateSlug(input.slug ?? input.name);
@@ -2590,90 +2644,7 @@ export class PrismaRoomRegistry implements RoomRegistry {
         data: this.roomUpdatePayload(nextRuntimeState),
       });
 
-      const persistedHand = await transaction.hand.findFirst({
-        where: {
-          session: { roomId: room.id },
-          handNumber: table.currentHand?.handNumber ?? table.lastCompletedHand?.handNumber ?? existingTable.currentHand?.handNumber,
-        },
-        orderBy: { startedAt: "desc" },
-      });
-
-      if (!persistedHand) {
-        return;
-      }
-
-      if (table.currentHand) {
-        await transaction.hand.update({
-          where: { id: persistedHand.id },
-          data: {
-            street: toPrismaStreet(table.currentHand.street),
-            boardCards: toJsonValue(table.currentHand.board),
-          },
-        });
-        return;
-      }
-
-      const completedHand = existingTable.currentHand;
-
-      if (!table.lastCompletedHand || !completedHand) {
-        return;
-      }
-
-      await transaction.hand.update({
-        where: { id: persistedHand.id },
-        data: {
-          street: toPrismaStreet(table.lastCompletedHand.winningReason === "showdown" ? "showdown" : completedHand.street),
-          boardCards: toJsonValue(table.lastCompletedHand.board),
-          completedAt: new Date(table.lastCompletedHand.concludedAt),
-        },
-      });
-
-      const participantRecords = await transaction.tableParticipant.findMany({
-        where: {
-          roomId: room.id,
-          userId: {
-            in: Object.keys(completedHand.holeCards),
-          },
-        },
-      });
-      const participantByUserId = new Map(participantRecords.map((participant) => [participant.userId, participant]));
-      const winningsByUserId = new Map(table.lastCompletedHand.winners.map((winner) => [winner.accountId, winner.amountWon]));
-      const persistedHandResults = Object.keys(completedHand.holeCards)
-        .map((accountId) => {
-          const participant = participantByUserId.get(accountId);
-          const player = table.players.find((entry) => entry.accountId === accountId);
-
-          if (!participant || !player) {
-            return null;
-          }
-
-          return {
-            accountId,
-            participantId: participant.id,
-            netChips: (winningsByUserId.get(accountId) ?? 0) - (completedHand.contributions[accountId] ?? 0),
-            finalStack: player.stack,
-            holeCards: completedHand.holeCards[accountId],
-          };
-        })
-        .filter((record): record is NonNullable<typeof record> => record !== null);
-
-      await transaction.handResult.createMany({
-        data: persistedHandResults.map((record) => ({
-          handId: persistedHand.id,
-          participantId: record.participantId,
-          netChips: record.netChips,
-          finalStack: record.finalStack,
-          holeCards: toJsonValue(record.holeCards),
-        })),
-        skipDuplicates: true,
-      });
-
-      if (room.clubId) {
-        await this.upsertClubRankingsForHand(transaction, room.clubId, persistedHandResults.map((record) => ({
-          accountId: record.accountId,
-          netChips: record.netChips,
-        })));
-      }
+      await this.persistHandProgress(transaction, room, existingTable, table);
     });
 
     await this.onRoomUpdated?.(input.slug);
@@ -2740,6 +2711,8 @@ export class PrismaRoomRegistry implements RoomRegistry {
         where: { id: room.id },
         data: this.roomUpdatePayload(nextRuntimeState),
       });
+
+      await this.persistHandProgress(transaction, room, runtimeState.table, table);
     });
 
     await this.onRoomUpdated?.(slug);
@@ -2770,6 +2743,99 @@ export class PrismaRoomRegistry implements RoomRegistry {
 
     const nextRuntimeState = await this.persistBustedPlayerCleanup(room, runtimeState, bustedAccountIds, new Date(), false);
     return this.toSnapshot(nextRuntimeState, accountId);
+  }
+
+  /** Mirrors the hand's street, board and, once it completes, its results and club rankings into the hand tables. */
+  private async persistHandProgress(
+    transaction: Prisma.TransactionClient,
+    room: PersistedRoomRecord,
+    existingTable: TableState,
+    table: TableState,
+  ): Promise<void> {
+    const persistedHand = await transaction.hand.findFirst({
+      where: {
+        session: { roomId: room.id },
+        handNumber: table.currentHand?.handNumber ?? table.lastCompletedHand?.handNumber ?? existingTable.currentHand?.handNumber,
+      },
+      orderBy: { startedAt: "desc" },
+    });
+
+    if (!persistedHand) {
+      return;
+    }
+
+    if (table.currentHand) {
+      await transaction.hand.update({
+        where: { id: persistedHand.id },
+        data: {
+          street: toPrismaStreet(table.currentHand.street),
+          boardCards: toJsonValue(table.currentHand.board),
+        },
+      });
+      return;
+    }
+
+    const completedHand = existingTable.currentHand;
+
+    if (!table.lastCompletedHand || !completedHand) {
+      return;
+    }
+
+    await transaction.hand.update({
+      where: { id: persistedHand.id },
+      data: {
+        street: toPrismaStreet(table.lastCompletedHand.winningReason === "showdown" ? "showdown" : completedHand.street),
+        boardCards: toJsonValue(table.lastCompletedHand.board),
+        completedAt: new Date(table.lastCompletedHand.concludedAt),
+      },
+    });
+
+    const participantRecords = await transaction.tableParticipant.findMany({
+      where: {
+        roomId: room.id,
+        userId: {
+          in: Object.keys(completedHand.holeCards),
+        },
+      },
+    });
+    const participantByUserId = new Map(participantRecords.map((participant) => [participant.userId, participant]));
+    const winningsByUserId = new Map(table.lastCompletedHand.winners.map((winner) => [winner.accountId, winner.amountWon]));
+    const persistedHandResults = Object.keys(completedHand.holeCards)
+      .map((accountId) => {
+        const participant = participantByUserId.get(accountId);
+        const player = table.players.find((entry) => entry.accountId === accountId);
+
+        if (!participant || !player) {
+          return null;
+        }
+
+        return {
+          accountId,
+          participantId: participant.id,
+          netChips: (winningsByUserId.get(accountId) ?? 0) - (completedHand.contributions[accountId] ?? 0),
+          finalStack: player.stack,
+          holeCards: completedHand.holeCards[accountId],
+        };
+      })
+      .filter((record): record is NonNullable<typeof record> => record !== null);
+
+    await transaction.handResult.createMany({
+      data: persistedHandResults.map((record) => ({
+        handId: persistedHand.id,
+        participantId: record.participantId,
+        netChips: record.netChips,
+        finalStack: record.finalStack,
+        holeCards: toJsonValue(record.holeCards),
+      })),
+      skipDuplicates: true,
+    });
+
+    if (room.clubId) {
+      await this.upsertClubRankingsForHand(transaction, room.clubId, persistedHandResults.map((record) => ({
+        accountId: record.accountId,
+        netChips: record.netChips,
+      })));
+    }
   }
 
   private async persistBustedPlayerCleanup(
