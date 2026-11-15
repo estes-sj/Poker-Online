@@ -14,8 +14,12 @@ export function normalizeBlindSchedule(levels: BlindLevel[]): BlindLevel[] {
   return [...levels]
     .sort((left, right) => left.level - right.level)
     .map((level) => {
-      if (level.smallBlind <= 0 || level.bigBlind <= 0) {
+      if (!Number.isInteger(level.smallBlind) || !Number.isInteger(level.bigBlind) || level.smallBlind <= 0 || level.bigBlind <= 0) {
         throw new Error("Blind amounts must be positive integers.");
+      }
+
+      if (!Number.isInteger(level.ante ?? 0) || (level.ante ?? 0) < 0) {
+        throw new Error("Ante must be zero or a positive integer.");
       }
 
       if (level.smallBlind >= level.bigBlind) {

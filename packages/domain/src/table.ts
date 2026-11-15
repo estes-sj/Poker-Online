@@ -527,6 +527,7 @@ export function startHand(table: TableState, options: StartHandOptions = {}): Ta
     const player = updatedPlayers.find((entry) => entry.accountId === accountId);
     return Boolean(player && player.stack > 0);
   });
+  const firstActor = updatedPlayers.find((entry) => entry.accountId === playersToAct[0]);
 
   return {
     ...table,
@@ -545,13 +546,13 @@ export function startHand(table: TableState, options: StartHandOptions = {}): Ta
       dealerSeat,
       smallBlindSeat,
       bigBlindSeat,
-      actorSeat,
+      actorSeat: firstActor?.seatIndex ?? actorSeat,
       street: "preflop",
       board: [],
       holeCards,
       remainingDeck,
       pot,
-      currentBet: Math.max(...Object.values(contributions), 0),
+      currentBet: Math.max(...Object.values(streetContributions), 0),
       contributions,
       streetContributions,
       foldedAccountIds: [],
@@ -567,6 +568,10 @@ export function startHand(table: TableState, options: StartHandOptions = {}): Ta
 export function applyPlayerAction(table: TableState, input: PlayerActionInput, now: Date = new Date()): TableState {
   if (!table.currentHand) {
     throw new Error("A hand is not currently in progress.");
+  }
+
+  if (table.status === "paused") {
+    throw new Error("Table is paused.");
   }
 
   if (table.currentHand.runItTwicePrompt) {
@@ -656,7 +661,8 @@ export function applyPlayerAction(table: TableState, input: PlayerActionInput, n
       betTo = currentStreetContribution + amountCommitted;
 
       if (betTo > previousCurrentBet) {
-        hand.lastRaiseSize = Math.max(1, betTo - previousCurrentBet);
+        // An all-in for less than a full raise keeps the previous minimum raise size.
+        hand.lastRaiseSize = Math.max(hand.lastRaiseSize, betTo - previousCurrentBet);
         hand.currentBet = betTo;
         opensBetting = true;
       }
@@ -868,7 +874,7 @@ function postBlind(
 
   const posted = Math.min(player.stack, blindAmount);
   player.stack -= posted;
-  contributions[player.accountId] = posted;
+  contributions[player.accountId] = (contributions[player.accountId] ?? 0) + posted;
   streetContributions[player.accountId] = posted;
   return posted;
 }

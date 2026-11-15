@@ -8,7 +8,9 @@ import {
   applyRunItTwiceDecision,
   expirePendingRunItTwiceDecision,
   finishHand,
+  getPlayerActionState,
   leaveSeat,
+  pauseTable,
   resolvePendingRunItTwiceDecision,
   seatPlayer,
   setPlayerConnection,
@@ -851,5 +853,71 @@ describe("table start", () => {
     expect(table.lastCompletedHand?.actions.at(-1)?.type).toBe("fold");
     expect(table.lastCompletedHand?.revealedHoleCards).toEqual({});
     expect(table.players.find((player) => player.accountId === "a")?.stack).toBe(5_300);
+  });
+});
+
+describe("betting edge cases", () => {
+  function buildTable(stacks: number[], levelOverrides: { ante?: number } = {}) {
+    let table = createTable({
+      slug: "edge-cases",
+      name: "Edge Cases",
+      adminAccountId: "admin-1",
+      visibility: "private",
+      maxPlayers: 6,
+      startingStack: 10_000,
+      blindSchedule: [{ level: 1, smallBlind: 100, bigBlind: 200, durationMinutes: 20, ...levelOverrides }],
+      autoStartNextHand: false,
+      autoStartDelaySeconds: 0,
+      passwordProtected: false,
+    });
+
+    stacks.forEach((stack, seatIndex) => {
+      const accountId = "abcdef"[seatIndex]!;
+      table = seatPlayer(table, { accountId, displayName: accountId.toUpperCase(), seatIndex, stack });
+      table = setPlayerReady(table, accountId, true);
+    });
+
+    return startHand(table, { random: () => 0.3 });
+  }
+
+  it("keeps every posted ante in the pot that gets paid out", () => {
+    let table = buildTable([5_000, 5_000, 5_000], { ante: 10 });
+
+    expect(table.currentHand?.currentBet).toBe(200);
+    table = applyPlayerAction(table, { accountId: "a", type: "fold" });
+    table = applyPlayerAction(table, { accountId: "b", type: "fold" });
+
+    expect(table.currentHand).toBeNull();
+    expect(table.players.reduce((total, player) => total + player.stack, 0)).toBe(15_000);
+  });
+
+  it("does not shrink the minimum raise after a short all-in", () => {
+    let table = buildTable([10_000, 700, 10_000]);
+
+    table = applyPlayerAction(table, { accountId: "a", type: "raise", amount: 600 });
+    table = applyPlayerAction(table, { accountId: "b", type: "all_in" });
+
+    expect(table.currentHand?.currentBet).toBe(700);
+    expect(getPlayerActionState(table, "c")?.minRaiseTo).toBe(1_100);
+  });
+
+  it("gives the first turn to a player who can act when the small blind is all-in", () => {
+    let table = buildTable([50, 10_000]);
+
+    expect(table.currentHand?.actorSeat).toBe(1);
+    table = applyPlayerAction(table, { accountId: "b", type: "check" });
+
+    expect(table.currentHand).toBeNull();
+    expect(table.players.reduce((total, player) => total + player.stack, 0)).toBe(10_050);
+  });
+
+  it("rejects player actions while the table is paused", () => {
+    const table = pauseTable(buildTable([10_000, 10_000]));
+
+    expect(() => applyPlayerAction(table, { accountId: "a", type: "fold" })).toThrow("Table is paused.");
+  });
+
+  it("rejects blind levels that are not whole chips", () => {
+    expect(() => getBlindLevelAtElapsedMinutes([{ level: 1, smallBlind: 0.5, bigBlind: 1, durationMinutes: 20 }], 0)).toThrow();
   });
 });
