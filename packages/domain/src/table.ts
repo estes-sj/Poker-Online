@@ -54,6 +54,9 @@ export interface HandState {
   foldedAccountIds: string[];
   playersToAct: string[];
   lastRaiseSize: number;
+  // The current bet each player left behind on their last action this street. Missing for
+  // hands stored before this field existed, which then allow re-raises as before.
+  actedAtBet?: Record<string, number>;
   actions: HandActionRecord[];
   startedAt: string;
   runItTwicePrompt: RunItTwicePromptState | null;
@@ -528,8 +531,14 @@ export function startHand(table: TableState, options: StartHandOptions = {}): Ta
     return Boolean(player && player.stack > 0);
   });
   const firstActor = updatedPlayers.find((entry) => entry.accountId === playersToAct[0]);
+  // A big blind posted short (all-in) still sets the full blind as the price to play,
+  // unless at most one player can still act and there is nobody left to bet against.
+  const postedBet = Math.max(...Object.values(streetContributions), 0);
+  const playersWithChips = activePlayers.filter((activePlayer) => updatedPlayers.find((entry) => entry.accountId === activePlayer.accountId)!.stack > 0);
+  const currentBet = playersWithChips.length >= 2 ? Math.max(postedBet, blindLevel.bigBlind) : postedBet;
 
-  return {
+  // Everyone can be all-in from the blinds and antes alone; settle so the hand does not wait on nobody.
+  return settleHandIfReady({
     ...table,
     updatedAt: now.toISOString(),
     status: "active",
@@ -552,17 +561,18 @@ export function startHand(table: TableState, options: StartHandOptions = {}): Ta
       holeCards,
       remainingDeck,
       pot,
-      currentBet: Math.max(...Object.values(streetContributions), 0),
+      currentBet,
       contributions,
       streetContributions,
       foldedAccountIds: [],
       playersToAct,
       lastRaiseSize: blindLevel.bigBlind,
+      actedAtBet: {},
       actions,
       startedAt: now.toISOString(),
       runItTwicePrompt: null,
     },
-  };
+  }, now);
 }
 
 export function applyPlayerAction(table: TableState, input: PlayerActionInput, now: Date = new Date()): TableState {
@@ -657,6 +667,10 @@ export function applyPlayerAction(table: TableState, input: PlayerActionInput, n
         throw new Error("Player has no chips remaining.");
       }
 
+      if (!actionState.allowedActions.includes("all_in")) {
+        throw new Error("Betting was not reopened by a full raise; call or fold.");
+      }
+
       amountCommitted = commitChips(player, hand, input.accountId, player.stack);
       betTo = currentStreetContribution + amountCommitted;
 
@@ -688,6 +702,7 @@ export function applyPlayerAction(table: TableState, input: PlayerActionInput, n
   hand.actorSeat = hand.playersToAct.length > 0
     ? nextTable.players.find((entry) => entry.accountId === hand.playersToAct[0])!.seatIndex
     : player.seatIndex;
+  hand.actedAtBet = { ...hand.actedAtBet, [input.accountId]: hand.currentBet };
   hand.actions.push(createHandAction(nextTable.players, player.seatIndex, input.type, hand.street, amountCommitted, betTo, hand.actions.length, now));
   nextTable.updatedAt = now.toISOString();
 
@@ -778,7 +793,11 @@ export function getPlayerActionState(table: TableState, accountId: string): Play
   const callAmount = Math.max(0, hand.currentBet - streetContribution);
   const maxRaiseTo = streetContribution + player.stack;
   const minimumTarget = hand.currentBet === 0 ? hand.lastRaiseSize : hand.currentBet + hand.lastRaiseSize;
-  const minRaiseTo = maxRaiseTo > hand.currentBet && maxRaiseTo >= minimumTarget ? minimumTarget : null;
+  const actedAt = hand.actedAtBet?.[accountId];
+  // A player who already acted may only re-raise once a full raise (or several short all-ins
+  // adding up to one) has been made since.
+  const raiseReopened = actedAt === undefined || hand.currentBet - actedAt >= hand.lastRaiseSize;
+  const minRaiseTo = raiseReopened && maxRaiseTo > hand.currentBet && maxRaiseTo >= minimumTarget ? minimumTarget : null;
   const canAct = hand.playersToAct[0] === accountId && !hasFolded && player.stack > 0;
   const allowedActions: PlayerActionType[] = [];
 
@@ -797,7 +816,9 @@ export function getPlayerActionState(table: TableState, accountId: string): Play
       }
     }
 
-    allowedActions.push("all_in");
+    if (raiseReopened || player.stack <= callAmount) {
+      allowedActions.push("all_in");
+    }
   }
 
   return {
@@ -1001,6 +1022,7 @@ function advanceStreet(table: TableState, now: Date): TableState {
       streetContributions: Object.fromEntries(Object.keys(hand.holeCards).map((accountId) => [accountId, 0])),
       currentBet: 0,
       lastRaiseSize: hand.blindLevel.bigBlind,
+      actedAtBet: {},
       playersToAct,
       actorSeat: playersToAct.length > 0
         ? table.players.find((player) => player.accountId === playersToAct[0])!.seatIndex
@@ -1019,12 +1041,28 @@ function resolveHand(table: TableState, now: Date, winningReason: "fold" | "show
 
   const folded = new Set(hand.foldedAccountIds);
   const eligiblePlayers = table.players.filter((player) => hand.holeCards[player.accountId] && !folded.has(player.accountId));
+  // A folded player can have put in more than anyone still live (e.g. folding instead of checking
+  // behind a short all-in). Nobody can win that excess, so it goes back to them.
+  const liveMaxContribution = Math.max(0, ...eligiblePlayers.map((player) => hand.contributions[player.accountId] ?? 0));
+  const refunds = new Map<string, number>();
+  const cappedContributions = Object.fromEntries(Object.entries(hand.contributions).map(([accountId, amount]) => {
+    if (amount > liveMaxContribution) {
+      refunds.set(accountId, amount - liveMaxContribution);
+      return [accountId, liveMaxContribution];
+    }
+    return [accountId, amount];
+  }));
+  const potHand = refunds.size > 0 ? { ...hand, contributions: cappedContributions } : hand;
   const showdownResolution = winningReason === "showdown"
-    ? resolveShowdown(table, hand, eligiblePlayers)
+    ? resolveShowdown(table, potHand, eligiblePlayers)
     : null;
   const resolvedBoard = showdownResolution?.primaryBoard ?? hand.board;
   const allInRunout = showdownResolution?.allInRunout ?? null;
-  const payouts = showdownResolution?.payouts ?? distributePots(table.players, hand, eligiblePlayers, winningReason);
+  const payouts = new Map(showdownResolution?.payouts ?? distributePots(table.players, potHand, eligiblePlayers, winningReason));
+
+  for (const [accountId, amount] of refunds) {
+    payouts.set(accountId, (payouts.get(accountId) ?? 0) + amount);
+  }
   const updatedPlayers = table.players.map((player) => {
     const payout = payouts.get(player.accountId) ?? 0;
     return payout === 0
@@ -1584,6 +1622,7 @@ function cloneTable(table: TableState): TableState {
           ),
           contributions: { ...table.currentHand.contributions },
           streetContributions: { ...table.currentHand.streetContributions },
+          actedAtBet: { ...table.currentHand.actedAtBet },
           foldedAccountIds: [...table.currentHand.foldedAccountIds],
           playersToAct: [...table.currentHand.playersToAct],
           actions: table.currentHand.actions.map((action) => ({ ...action })),
