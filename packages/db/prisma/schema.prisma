@@ -205,9 +205,25 @@ model Room {
   club                  Club?              @relation(fields: [clubId], references: [id], onDelete: SetNull)
   sessions              TableSession[]
   participants          TableParticipant[]
+  handHistoryEntries    RoomHandHistory[]
 
   @@index([clubId])
   @@index([autoExpireAfterHours, lastActivityAt])
+}
+
+// Finished hands of a live room, kept out of Room.runtimeState so long sessions do not make every
+// room read and write bigger. Archiving copies them back into the runtime state.
+model RoomHandHistory {
+  id         String   @id @default(cuid())
+  roomId     String
+  handId     String
+  handNumber Int
+  record     Json
+  createdAt  DateTime @default(now())
+  room       Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, handId])
+  @@index([roomId, createdAt])
 }
 
 model TableParticipant {

@@ -451,20 +451,28 @@ export function resumeTable(table: TableState, now: Date = new Date()): TableSta
   };
 }
 
+// Washes the current hand: every player gets back exactly what they put in (antes and blinds
+// included) and nobody wins. An admin escape hatch for a hand that is stuck or broken.
 export function finishHand(table: TableState, options: FinishHandOptions = {}): TableState {
   const now = options.now ?? new Date();
+  const hand = table.currentHand;
 
-  if (!table.currentHand) {
+  if (!hand) {
     return table;
   }
 
-  const nextHandStartsAt = table.autoStartNextHand
+  const isPaused = table.status === "paused";
+  const nextHandStartsAt = table.autoStartNextHand && !isPaused
     ? new Date(now.getTime() + table.autoStartDelaySeconds * 1000).toISOString()
     : null;
 
   return {
     ...table,
-    status: "waiting",
+    status: isPaused ? "paused" : "waiting",
+    players: table.players.map((player) => ({
+      ...player,
+      stack: player.stack + (hand.contributions[player.accountId] ?? 0),
+    })),
     currentHand: null,
     nextHandStartsAt,
     updatedAt: now.toISOString(),

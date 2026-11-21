@@ -31,6 +31,7 @@ interface ClientMessage {
 }
 
 const WEBSOCKET_HEARTBEAT_INTERVAL_MS = 20_000;
+const RESTART_RECONNECT_GRACE_MS = 30_000;
 
 interface Subscription {
   slug: string;
@@ -39,6 +40,7 @@ interface Subscription {
 
 export function buildGameServer() {
   const subscriptions = new Map<WebSocket, Subscription>();
+  const sentRecentHandsKeys = new WeakMap<WebSocket, string>();
   const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const autoStartTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const bustCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -52,20 +54,49 @@ export function buildGameServer() {
   let registry!: RoomRegistry;
 
   const broadcastRoom = async (slug: string) => {
-    for (const [socket, subscription] of subscriptions.entries()) {
-      if (subscription.slug !== slug || socket.readyState !== WebSocket.OPEN) {
-        continue;
+    const sockets = Array.from(subscriptions.entries())
+      .filter(([socket, subscription]) => subscription.slug === slug && socket.readyState === WebSocket.OPEN);
+
+    if (sockets.length === 0) {
+      return;
+    }
+
+    // Read the room once for every viewer; reading it per socket made each action cost one full
+    // read per player, and that grows with every hand the room has played.
+    const accountIds = Array.from(new Set(sockets.map(([, subscription]) => subscription.accountId)));
+    let snapshots: RoomSnapshot[];
+
+    try {
+      snapshots = await registry.getViewerRoomSnapshots(slug, accountIds);
+    } catch (error) {
+      const message = JSON.stringify({ type: "error", message: getErrorMessage(error) });
+      sockets.forEach(([socket]) => socket.send(message));
+      return;
+    }
+
+    // Recent hands are most of a snapshot but only change when a hand ends (or cards are shown),
+    // so send them to a socket only when they differ from what it last got.
+    const recent = snapshots[0]?.recentCompletedHands ?? [];
+    const recentKey = `${recent.length}:${recent[0]?.handId ?? ""}:${JSON.stringify(recent[0]?.revealedHoleCards ?? {})}`;
+    const snapshotByAccount = new Map(accountIds.map((accountId, index) => [accountId, snapshots[index]!]));
+    const messages = new Map<string, string>();
+    const messageFor = (accountId: string | undefined, withRecentHands: boolean) => {
+      const key = `${accountId ?? ""}:${withRecentHands}`;
+      let message = messages.get(key);
+
+      if (message === undefined) {
+        const { recentCompletedHands, ...rest } = snapshotByAccount.get(accountId)!;
+        message = JSON.stringify({ type: "room_snapshot", payload: withRecentHands ? { ...rest, recentCompletedHands } : rest });
+        messages.set(key, message);
       }
 
-      try {
-        const snapshot = await registry.getViewerRoomSnapshot(slug, subscription.accountId);
-        socket.send(JSON.stringify({
-          type: "room_snapshot",
-          payload: snapshot,
-        }));
-      } catch (error) {
-        socket.send(JSON.stringify({ type: "error", message: getErrorMessage(error) }));
-      }
+      return message;
+    };
+
+    for (const [socket, subscription] of sockets) {
+      const isCurrent = sentRecentHandsKeys.get(socket) === recentKey;
+      sentRecentHandsKeys.set(socket, recentKey);
+      socket.send(messageFor(subscription.accountId, !isCurrent));
     }
   };
 
@@ -235,13 +266,13 @@ export function buildGameServer() {
     }
   };
 
-  const scheduleRoomBustCleanup = async (slug: string) => {
+  const scheduleRoomBustCleanup = async (slug: string, known?: RoomSnapshot) => {
     clearBustCleanupTimer(slug);
 
     let snapshot: RoomSnapshot;
 
     try {
-      snapshot = await registry.getRoomSnapshot(slug);
+      snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule busted-seat cleanup.");
       return;
@@ -409,13 +440,13 @@ export function buildGameServer() {
     }
   };
 
-  const scheduleRoomAutoStart = async (slug: string) => {
+  const scheduleRoomAutoStart = async (slug: string, known?: RoomSnapshot) => {
     clearAutoStartTimer(slug);
 
     let snapshot: RoomSnapshot;
 
     try {
-      snapshot = await registry.getRoomSnapshot(slug);
+      snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule room auto-start.");
       return;
@@ -704,13 +735,13 @@ export function buildGameServer() {
     }
   };
 
-  const scheduleRoomTurnTimeout = async (slug: string) => {
+  const scheduleRoomTurnTimeout = async (slug: string, known?: RoomSnapshot) => {
     clearTurnTimeoutTimer(slug);
 
     let snapshot: RoomSnapshot;
 
     try {
-      snapshot = await registry.getRoomSnapshot(slug);
+      snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule room turn timeout.");
       return;
@@ -767,11 +798,11 @@ export function buildGameServer() {
     }, remainingTurnMs));
   };
 
-  const scheduleRunItTwiceResolution = async (slug: string) => {
+  const scheduleRunItTwiceResolution = async (slug: string, known?: RoomSnapshot) => {
     let snapshot: RoomSnapshot;
 
     try {
-      snapshot = await registry.getRoomSnapshot(slug);
+      snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule run-it-twice resolution.");
       return;
@@ -789,11 +820,11 @@ export function buildGameServer() {
     }, RUN_IT_TWICE_RESOLUTION_DELAY_MS));
   };
 
-  const scheduleBotSuggestedReaction = async (slug: string) => {
+  const scheduleBotSuggestedReaction = async (slug: string, known?: RoomSnapshot) => {
     let snapshot: RoomSnapshot;
 
     try {
-      snapshot = await registry.getRoomSnapshot(slug);
+      snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule bot suggested reaction.");
       return;
@@ -829,23 +860,35 @@ export function buildGameServer() {
 
   registry = new PrismaRoomRegistry(async (slug) => {
     await broadcastRoom(slug);
-    await scheduleRoomBustCleanup(slug);
-    await scheduleRoomAutoStart(slug);
+    // One shared read for all the timers below instead of one each.
+    const snapshot = await registry.getRoomSnapshot(slug).catch(() => undefined);
+    await scheduleRoomBustCleanup(slug, snapshot);
+    await scheduleRoomAutoStart(slug, snapshot);
     await scheduleRoomExpiration(slug);
-    await scheduleRunItTwiceResolution(slug);
-    await scheduleBotSuggestedReaction(slug);
-    await scheduleRoomTurnTimeout(slug);
+    await scheduleRunItTwiceResolution(slug, snapshot);
+    await scheduleBotSuggestedReaction(slug, snapshot);
+    await scheduleRoomTurnTimeout(slug, snapshot);
   }, async (slugs) => {
     await handleDeletedRooms(slugs);
   });
   const websocketServer = new WebSocketServer({ noServer: true });
 
   // Regular traffic lets clients spot sockets that died silently, such as after a Wi-Fi to mobile data switch.
+  // A protocol ping that gets no pong by the next beat means the client is gone: drop the socket so
+  // snapshots stop piling up in its send buffer and the player is marked disconnected.
+  const unansweredPings = new WeakSet<WebSocket>();
   const heartbeatInterval = setInterval(() => {
     const ping = JSON.stringify({ type: "ping" });
 
     for (const client of websocketServer.clients) {
+      if (unansweredPings.has(client)) {
+        client.terminate();
+        continue;
+      }
+
       if (client.readyState === WebSocket.OPEN) {
+        unansweredPings.add(client);
+        client.ping();
         client.send(ping);
       }
     }
@@ -882,6 +925,10 @@ export function buildGameServer() {
       clearTimeout(timer);
     }
 
+    for (const timer of disconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+
     autoStartTimers.clear();
     bustCleanupTimers.clear();
     roomExpirationTimers.clear();
@@ -889,12 +936,56 @@ export function buildGameServer() {
     turnTimeoutTimers.clear();
     botSuggestedReactionTimers.clear();
     botSuggestedReactionEventKeys.clear();
+    disconnectTimers.clear();
     clearRoomExpirationBootstrapRetryTimer();
     await disconnectPrisma();
   });
 
+  // Turn, run-it-twice, cleanup and auto-start timers live in memory, so pick up every live room
+  // after a restart instead of waiting for someone to subscribe or act.
+  const resumeLiveRooms = async () => {
+    try {
+      const rooms = await registry.listPublicRooms();
+
+      for (const room of rooms) {
+        if (room.status !== "active" && room.status !== "waiting") {
+          continue;
+        }
+
+        const snapshot = await registry.getRoomSnapshot(room.slug);
+        await scheduleRoomBustCleanup(room.slug, snapshot);
+        await scheduleRoomAutoStart(room.slug, snapshot);
+        await scheduleRunItTwiceResolution(room.slug, snapshot);
+        await scheduleRoomTurnTimeout(room.slug, snapshot);
+
+        // Disconnect timers did not survive the restart either. Anyone who has not resubscribed
+        // within the grace period left while the server was down, so stop dealing them in.
+        for (const player of snapshot.players) {
+          const key = `${room.slug}:${player.accountId}`;
+
+          if (!player.isConnected || isBotAccountId(player.accountId) || disconnectTimers.has(key)) {
+            continue;
+          }
+
+          disconnectTimers.set(key, setTimeout(() => {
+            disconnectTimers.delete(key);
+
+            const isSubscribed = Array.from(subscriptions.values()).some((subscription) => subscription.slug === room.slug && subscription.accountId === player.accountId);
+
+            if (!isSubscribed) {
+              void registry.setPlayerConnection({ slug: room.slug, accountId: player.accountId, isConnected: false }).catch(() => undefined);
+            }
+          }, RESTART_RECONNECT_GRACE_MS));
+        }
+      }
+    } catch (error) {
+      app.log.warn({ error }, "Unable to resume room timers during startup.");
+    }
+  };
+
   app.addHook("onReady", async () => {
     await scheduleExistingRoomExpirations();
+    await resumeLiveRooms();
   });
 
   app.register(async (instance) => {
@@ -914,6 +1005,7 @@ export function buildGameServer() {
 
   websocketServer.on("connection", (socket: WebSocket) => {
     socket.send(JSON.stringify({ type: "connected" }));
+    socket.on("pong", () => unansweredPings.delete(socket));
 
     socket.on("message", async (message: RawData) => {
       const payload = safeParse(message.toString());

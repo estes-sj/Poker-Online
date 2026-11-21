@@ -5,6 +5,7 @@ import { compareEvaluatedHands, evaluateHoldemHand } from "../src/hand-evaluator
 import {
   applyPlayerAction,
   createTable,
+  finishHand,
   getPlayerActionState,
   seatPlayer,
   setPlayerReady,
@@ -198,6 +199,19 @@ describe("short blinds", () => {
     const table = buildTable([10, 40, 50], { runItTwice: true, ante: 10 });
 
     expect(table.currentHand?.runItTwicePrompt?.eligibleAccountIds).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("washing a hand", () => {
+  it("refunds every chip put in, antes and blinds included", () => {
+    let table = buildTable([10_000, 10_000, 10_000, 10_000], { ante: 25 });
+
+    table = applyPlayerAction(table, { accountId: "d", type: "raise", amount: 600 });
+    table = applyPlayerAction(table, { accountId: "a", type: "call" });
+    table = finishHand(table);
+
+    expect(table.currentHand).toBeNull();
+    expect(table.players.map((player) => player.stack)).toEqual([10_000, 10_000, 10_000, 10_000]);
   });
 });
 

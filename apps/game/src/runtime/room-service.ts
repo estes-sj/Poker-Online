@@ -458,6 +458,10 @@ export interface RoomActionRequest {
   accountId: string;
   actionType: PlayerActionType;
   amount?: number;
+  // The hand and number of actions the client saw when the player chose. A mismatch means the
+  // click is stale (a retry or double tap) and must not land on a later decision.
+  handId?: string;
+  actionCount?: number;
 }
 
 export interface RoomRunItTwiceDecisionRequest {
@@ -645,6 +649,7 @@ export interface RoomRegistry {
   updateAdminOptions(input: UpdateRoomAdminOptionsRequest): Promise<RoomSnapshot>;
   setRoomPaused(input: SetRoomPausedRequest): Promise<RoomSnapshot>;
   stopRoom(input: StopRoomRequest): Promise<RoomSnapshot>;
+  washCurrentHand(input: StopRoomRequest): Promise<RoomSnapshot>;
   archiveRoom(input: ArchiveRoomRequest): Promise<RoomSnapshot>;
   removePlayer(input: RemovePlayerRequest): Promise<RoomSnapshot>;
   revealCards(input: RoomRevealCardsRequest): Promise<RoomSnapshot>;
@@ -658,6 +663,8 @@ export interface RoomRegistry {
   getRoomArchivePreview(input: GetRoomArchivePreviewRequest): Promise<RoomArchivePreview>;
   getRoomSnapshot(slug: string, accountId?: string): Promise<RoomSnapshot>;
   getViewerRoomSnapshot(slug: string, accountId?: string): Promise<RoomSnapshot>;
+  // One read of the room, rendered for each viewer (undefined is a spectator).
+  getViewerRoomSnapshots(slug: string, accountIds: Array<string | undefined>): Promise<RoomSnapshot[]>;
   assertManagementAdmin(sessionToken?: string): Promise<RoomManagementAdmin>;
   authenticate(sessionToken?: string): Promise<{ id: string; username: string } | null>;
   getGuestMode(): Promise<GuestMode>;

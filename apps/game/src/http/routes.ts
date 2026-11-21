@@ -604,6 +604,22 @@ export async function registerRoutes(app: FastifyInstance, registry: RoomRegistr
     }
   });
 
+  app.post("/v1/rooms/:slug/admin/wash-hand", async (request, reply) => {
+    const params = request.params as Record<string, unknown>;
+    const body = request.body as Record<string, unknown>;
+
+    try {
+      const snapshot = await registry.washCurrentHand({
+        slug: requireString(params.slug, "slug"),
+        accountId: requireString(body.accountId, "accountId"),
+      });
+
+      return reply.send(snapshot);
+    } catch (error) {
+      return reply.code(400).send({ error: getErrorMessage(error) });
+    }
+  });
+
   app.post("/v1/rooms/:slug/admin/stop", async (request, reply) => {
     const params = request.params as Record<string, unknown>;
     const body = request.body as Record<string, unknown>;
@@ -732,6 +748,8 @@ export async function registerRoutes(app: FastifyInstance, registry: RoomRegistr
         accountId: requireString(body.accountId, "accountId"),
         actionType: requireActionType(body.actionType),
         amount: optionalNumber(body.amount),
+        handId: optionalString(body.handId),
+        actionCount: optionalNumber(body.actionCount),
       });
 
       return reply.send(snapshot);

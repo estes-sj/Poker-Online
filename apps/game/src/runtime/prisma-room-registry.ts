@@ -10,6 +10,7 @@ import {
   BlindLevel,
   Card,
   expirePendingRunItTwiceDecision,
+  finishHand,
   isRunItTwiceVotingComplete,
   LastHandResult,
   resolvePendingRunItTwiceDecision,
@@ -138,6 +139,7 @@ const ROOM_WRITE_METHODS = [
   "updateAdminOptions",
   "setRoomPaused",
   "stopRoom",
+  "washCurrentHand",
   "archiveRoom",
   "removePlayer",
   "revealCards",
@@ -2169,9 +2171,46 @@ export class PrismaRoomRegistry implements RoomRegistry {
     return this.toSnapshot(nextRuntimeState, input.accountId);
   }
 
-  async getRoomArchivePreview(input: GetRoomArchivePreviewRequest): Promise<RoomArchivePreview> {
+  // Emergency reset for a stuck or broken hand: refunds every chip put into it and moves on.
+  async washCurrentHand(input: StopRoomRequest): Promise<RoomSnapshot> {
     const room = await this.requireRoom(input.slug);
     const runtimeState = this.requireRuntimeState(room);
+    this.assertRoomIsMutable(runtimeState);
+    this.assertViewerHasRoomAccess(runtimeState, input.accountId);
+
+    if (runtimeState.table.adminAccountId !== input.accountId) {
+      throw new Error("Only the room admin can wash the hand.");
+    }
+
+    const washedHand = runtimeState.table.currentHand;
+
+    if (!washedHand) {
+      throw new Error("There is no hand in progress to wash.");
+    }
+
+    const now = new Date();
+    const table = finishHand(runtimeState.table, { now });
+    const nextRuntimeState = syncRuntimeState(runtimeState, table, { now });
+
+    await this.database.$transaction(async (transaction) => {
+      await transaction.hand.updateMany({
+        where: { session: { roomId: room.id }, handNumber: washedHand.handNumber, completedAt: null },
+        data: { completedAt: now },
+      });
+
+      await transaction.room.update({
+        where: { id: room.id },
+        data: this.roomUpdatePayload(nextRuntimeState),
+      });
+    });
+
+    await this.onRoomUpdated?.(input.slug);
+    return this.toSnapshot(nextRuntimeState, input.accountId);
+  }
+
+  async getRoomArchivePreview(input: GetRoomArchivePreviewRequest): Promise<RoomArchivePreview> {
+    const room = await this.requireRoom(input.slug);
+    const runtimeState = await this.withStoredHandHistory(room.id, this.requireRuntimeState(room));
     this.assertViewerHasRoomAccess(runtimeState, input.accountId);
 
     if (runtimeState.table.adminAccountId !== input.accountId) {
@@ -2253,7 +2292,7 @@ export class PrismaRoomRegistry implements RoomRegistry {
 
   async archiveRoom(input: ArchiveRoomRequest): Promise<RoomSnapshot> {
     const room = await this.requireRoom(input.slug);
-    const runtimeState = this.requireRuntimeState(room);
+    const runtimeState = await this.withStoredHandHistory(room.id, this.requireRuntimeState(room));
     this.assertViewerHasRoomAccess(runtimeState, input.accountId);
 
     if (runtimeState.table.adminAccountId !== input.accountId) {
@@ -2628,6 +2667,14 @@ export class PrismaRoomRegistry implements RoomRegistry {
     this.assertViewerHasRoomAccess(runtimeState, input.accountId);
     const existingTable = runtimeState.table;
     const now = new Date();
+
+    if (
+      (input.handId !== undefined && input.handId !== existingTable.currentHand?.id)
+      || (input.actionCount !== undefined && input.actionCount !== existingTable.currentHand?.actions.length)
+    ) {
+      throw new Error("The table moved on before this action arrived.");
+    }
+
     const table = applyPlayerAction(existingTable, {
       accountId: input.accountId,
       type: input.actionType,
@@ -2719,30 +2766,21 @@ export class PrismaRoomRegistry implements RoomRegistry {
     return this.toSnapshot(nextRuntimeState);
   }
 
+  // Reads never write: busted seats are cleared under the room lock by cleanupBustedPlayers and
+  // startHand. An unlocked cleanup write here could land after a new hand and erase it.
   async getRoomSnapshot(slug: string, accountId?: string): Promise<RoomSnapshot> {
     const room = await this.requireRoom(slug);
-    const runtimeState = this.requireRuntimeState(room);
-    const bustedAccountIds = getBustedPlayerAccountIdsForCleanup(runtimeState.table, Date.now());
-
-    if (bustedAccountIds.length === 0) {
-      return this.toInternalSnapshot(runtimeState, accountId);
-    }
-
-    const nextRuntimeState = await this.persistBustedPlayerCleanup(room, runtimeState, bustedAccountIds, new Date(), false);
-    return this.toInternalSnapshot(nextRuntimeState, accountId);
+    return this.toInternalSnapshot(this.requireRuntimeState(room), accountId);
   }
 
   async getViewerRoomSnapshot(slug: string, accountId?: string): Promise<RoomSnapshot> {
     const room = await this.requireRoom(slug);
-    const runtimeState = this.requireRuntimeState(room);
-    const bustedAccountIds = getBustedPlayerAccountIdsForCleanup(runtimeState.table, Date.now());
+    return this.toSnapshot(this.requireRuntimeState(room), accountId);
+  }
 
-    if (bustedAccountIds.length === 0) {
-      return this.toSnapshot(runtimeState, accountId);
-    }
-
-    const nextRuntimeState = await this.persistBustedPlayerCleanup(room, runtimeState, bustedAccountIds, new Date(), false);
-    return this.toSnapshot(nextRuntimeState, accountId);
+  async getViewerRoomSnapshots(slug: string, accountIds: Array<string | undefined>): Promise<RoomSnapshot[]> {
+    const runtimeState = this.requireRuntimeState(await this.requireRoom(slug));
+    return accountIds.map((accountId) => this.toSnapshot(runtimeState, accountId));
   }
 
   /** Mirrors the hand's street, board and, once it completes, its results and club rankings into the hand tables. */
@@ -2898,10 +2936,45 @@ export class PrismaRoomRegistry implements RoomRegistry {
     return nextRuntimeState;
   }
 
-  private roomUpdatePayload(runtimeState: PersistedRoomRuntimeState, lastActivityAt: Date = new Date()): Prisma.RoomUncheckedUpdateInput {
-    const table = runtimeState.table;
+  // Full hand history of a live room: the stored rows, newest first, plus any older entries still
+  // embedded in runtime state from before the rows existed.
+  private async withStoredHandHistory(roomId: string, runtimeState: PersistedRoomRuntimeState): Promise<PersistedRoomRuntimeState> {
+    const rows = await this.database.roomHandHistory.findMany({
+      where: { roomId },
+      orderBy: [{ createdAt: "desc" }, { handNumber: "desc" }],
+      select: { handId: true, record: true },
+    });
+    const storedHandIds = new Set(rows.map((row) => row.handId));
 
     return {
+      ...runtimeState,
+      handHistory: [
+        ...rows.map((row) => row.record as unknown as ArchivedHandRecord),
+        ...runtimeState.handHistory.filter((hand) => !storedHandIds.has(hand.handId)),
+      ],
+    };
+  }
+
+  private roomUpdatePayload(runtimeState: PersistedRoomRuntimeState, lastActivityAt: Date = new Date()): Prisma.RoomUncheckedUpdateInput {
+    const table = runtimeState.table;
+    // A live room keeps only its latest finished hand in the JSON (for the blind display); every
+    // finished hand goes to RoomHandHistory, where a repeat write of the same hand is a no-op.
+    const keepsHistoryInRows = table.status !== "archived";
+    const storedRuntimeState = keepsHistoryInRows
+      ? { ...runtimeState, handHistory: runtimeState.handHistory.slice(0, 1) }
+      : runtimeState;
+
+    return {
+      ...(keepsHistoryInRows && runtimeState.handHistory.length > 0
+        ? {
+            handHistoryEntries: {
+              createMany: {
+                data: runtimeState.handHistory.map((hand) => ({ handId: hand.handId, handNumber: hand.handNumber, record: toJsonValue(hand) })),
+                skipDuplicates: true,
+              },
+            },
+          }
+        : {}),
       name: table.name,
       adminId: table.adminAccountId,
       clubId: table.clubId,
@@ -2913,7 +2986,7 @@ export class PrismaRoomRegistry implements RoomRegistry {
       blindSchedule: toJsonValue(table.blindSchedule),
       status: toPrismaStatus(table.status),
       lastActivityAt,
-      runtimeState: toJsonValue(runtimeState),
+      runtimeState: toJsonValue(storedRuntimeState),
     };
   }
 
