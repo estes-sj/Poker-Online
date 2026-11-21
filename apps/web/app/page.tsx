@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { ControlDesk } from "./components/control-desk";
 import { SiteHeader } from "./components/site-header";
+import { WhatsChanged } from "./components/whats-changed";
 import { getBrandName } from "./lib/brand";
 import { fetchGuestMode } from "./lib/guest-policy";
 import { getRoomCreationPolicy } from "./lib/room-creation-policy";
@@ -36,6 +37,8 @@ export default async function HomePage() {
         <div className="site">
             <SiteHeader current="home" />
             <main className="site-main home">
+                <WhatsChanged intro={`${brandName} is a private poker room for your group, run on your own server. Here is what changed recently, newest first.`} />
+
                 <section className="home__intro">
                     <h1>Private poker tables for your group.</h1>
                     <p className="home__lede">
