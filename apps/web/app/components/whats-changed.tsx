@@ -2,9 +2,23 @@
 
 import { useState, type ReactNode } from "react";
 
-import { CHANGES } from "../lib/changelog";
+import { CHANGES as ALL_CHANGES, MAX_ITEMS, type ChangeDay } from "../lib/changelog";
 
 const DAYS_PER_PAGE = 3;
+
+// Newest days first, cut off after MAX_ITEMS items in total.
+const CHANGES: ChangeDay[] = (() => {
+    const days: ChangeDay[] = [];
+    let remaining = MAX_ITEMS;
+
+    for (const entry of ALL_CHANGES) {
+        if (remaining <= 0) break;
+        days.push({ day: entry.day, items: entry.items.slice(0, remaining) });
+        remaining -= entry.items.length;
+    }
+
+    return days;
+})();
 
 function formatDay(day: string, style: "long" | "short"): string {
     // Noon UTC keeps the calendar date the same in every time zone.
@@ -21,7 +35,7 @@ function renderText(text: string): ReactNode[] {
     });
 }
 
-export function WhatsChanged({ intro }: { intro: string }) {
+export function WhatsChanged() {
     const [isOpen, setIsOpen] = useState(false);
     const [page, setPage] = useState(0);
     const pageCount = Math.ceil(CHANGES.length / DAYS_PER_PAGE);
@@ -40,8 +54,6 @@ export function WhatsChanged({ intro }: { intro: string }) {
 
             {isOpen ? (
                 <div className="wc-body">
-                    <p className="wc-intro">{intro}</p>
-
                     {days.map((entry) => (
                         <div key={entry.day} className="wc-day">
                             <h3 className="wc-day__heading">{formatDay(entry.day, "long")}</h3>

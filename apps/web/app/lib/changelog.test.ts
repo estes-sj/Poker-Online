@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CHANGES } from "./changelog";
+import { CHANGES, MAX_ITEMS } from "./changelog";
 
 describe("changelog", () => {
     it("lists days newest first with no duplicates", () => {
@@ -30,5 +30,9 @@ describe("changelog", () => {
                 expect(url).toMatch(/^https:\/\//);
             }
         }
+    });
+
+    it("fits the item limit the panel shows", () => {
+        expect(CHANGES.flatMap((entry) => entry.items).length).toBeLessThanOrEqual(MAX_ITEMS);
     });
 });

@@ -1,6 +1,7 @@
 // Player-facing change log shown in the "What's changed" panel on the home page.
 // Newest day first, one entry per day (the commit date in US Eastern time). Write for players:
 // short sentences, no internal names. Plain text, except [words](https://...) becomes a link.
+// The panel shows the newest MAX_ITEMS items at most.
 
 export type ChangeKind = "fix" | "feature";
 
@@ -35,4 +36,138 @@ export const CHANGES: ChangeDay[] = [
             fix("The host's table settings no longer reset while they are being edited."),
         ],
     },
+    {
+        day: "2026-11-14",
+        items: [
+            fix("Final calls are now counted in each hand's results."),
+            fix("Chat, reactions and bets no longer overwrite each other when they arrive at the same moment."),
+            fix("All-in hands are now recorded in the hand results."),
+            fix("Chip counts and a few betting edge cases at the table are now correct."),
+        ],
+    },
+    {
+        day: "2026-10-20",
+        items: [
+            feature("Turn your mic or camera on with one tap."),
+            feature("A queued move now waits a moment before it fires, so you can still change your mind."),
+            feature("Open seats look tidier on phones."),
+        ],
+    },
+    {
+        day: "2026-10-19",
+        items: [
+            feature("Guest accounts: join a table without signing up."),
+            feature("A cleaner phone layout for the table."),
+            feature("A calmer, more consistent look for the home, tables, clubs and admin pages."),
+        ],
+    },
+    {
+        day: "2026-08-21",
+        items: [
+            feature("Each poker room can have its own name."),
+            feature("House rules can be set in one place by the host."),
+            feature("Better raise and action controls, and an easier game setup."),
+            fix("Camera and mic connections are more reliable."),
+            fix("When two people start a hand at once, everyone now sees the same winning hand."),
+        ],
+    },
+    {
+        day: "2026-05-15",
+        items: [
+            feature("Better room unlocking, raise controls and reactions."),
+            feature("Hands can start by themselves."),
+        ],
+    },
+    {
+        day: "2026-05-14",
+        items: [
+            feature("Suggested reactions fly across the table."),
+        ],
+    },
+    {
+        day: "2026-05-12",
+        items: [
+            feature("A refreshed look, and easier club management."),
+            feature("Better voice and video, and a more reliable connection to the table."),
+        ],
+    },
+    {
+        day: "2026-05-11",
+        items: [
+            feature("Chat and leaderboard visibility updates."),
+            feature("Folded players' cameras fade out."),
+        ],
+    },
+    {
+        day: "2026-05-10",
+        items: [
+            fix("Chat messages are spaced more neatly."),
+        ],
+    },
+    {
+        day: "2026-05-08",
+        items: [
+            feature("More emoji, and better table reactions."),
+            feature("A rebuilt phone layout."),
+        ],
+    },
+    {
+        day: "2026-05-07",
+        items: [
+            feature("A refined desktop table with better player controls."),
+            fix("Starting a game at the same moment as someone else no longer deals two hands."),
+        ],
+    },
+    {
+        day: "2026-05-05",
+        items: [
+            fix("The blind schedule now works correctly."),
+            feature("Better phone styling and table sizing."),
+        ],
+    },
+    {
+        day: "2026-05-04",
+        items: [
+            feature("Clubs, leaderboards and player standings."),
+            feature("Hand names are shown at showdown."),
+            feature("Default blinds, showdown updates and smoother table interactions."),
+            feature("Archived games, better seat requests and private rooms."),
+        ],
+    },
+    {
+        day: "2026-04-30",
+        items: [
+            feature("Run it twice."),
+            feature("Archived tables with hand replays."),
+            fix("Several gameplay issues and table behaviours."),
+        ],
+    },
+    {
+        day: "2026-04-29",
+        items: [
+            feature("Bot players can fill empty seats."),
+        ],
+    },
+    {
+        day: "2026-04-28",
+        items: [
+            feature("Sound effects at the table."),
+            fix("Raise rules now follow standard poker rules."),
+        ],
+    },
+    {
+        day: "2026-04-26",
+        items: [
+            feature("The game ledger is saved between sessions."),
+        ],
+    },
+    {
+        day: "2026-04-25",
+        items: [
+            feature("Equity indicators during all-in showdowns."),
+            fix("The room list is in the right order."),
+        ],
+    },
 ];
+
+export const MAX_ITEMS = 200;

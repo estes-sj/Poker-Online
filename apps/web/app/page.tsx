@@ -37,7 +37,7 @@ export default async function HomePage() {
         <div className="site">
             <SiteHeader current="home" />
             <main className="site-main home">
-                <WhatsChanged intro={`${brandName} is a private poker room for your group, run on your own server. Here is what changed recently, newest first.`} />
+                <WhatsChanged />
 
                 <section className="home__intro">
                     <h1>Private poker tables for your group.</h1>
