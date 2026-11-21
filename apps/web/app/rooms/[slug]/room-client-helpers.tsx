@@ -3,6 +3,11 @@ import { useEffect, useRef, type CSSProperties } from "react";
 import type { MediaParticipantState } from "./media-types";
 import type { Card, HandActionRecord, HeroActionState, LastHandResult, RoomPlayer, RoomSnapshot } from "./room-types";
 
+// Winners include players who only got their own uncalled chips back; those lost the hand.
+export function isRealWin(winner: LastHandResult["winners"][number]): boolean {
+    return winner.netChips >= 0;
+}
+
 const VICTORY_CONFETTI_DURATION_MS = 6_000;
 const VICTORY_CONFETTI_ANIMATION_MS = 3_200;
 const VICTORY_CONFETTI_PARTICLE_COUNT = 150;
@@ -432,6 +437,7 @@ export function buildCenterStatus(snapshot: RoomSnapshot | null, nextHandCountdo
 
     if (snapshot.lastCompletedHand) {
         const winnerNames = snapshot.lastCompletedHand.winners
+            .filter(isRealWin)
             .map((winner) => snapshot.players.find((player) => player.accountId === winner.accountId)?.displayName ?? winner.accountId)
             .join(", ");
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
+import { isRealWin } from "./room-client-helpers";
 import type { RoomSnapshot } from "./room-types";
 
 type TableSoundName =
@@ -307,7 +308,7 @@ export function useTableSoundEffects({
         }
 
         const latestCompletedHand = snapshot.lastCompletedHand;
-        const heroWon = latestCompletedHand.winners.some((winner) => winner.accountId === accountId);
+        const heroWon = latestCompletedHand.winners.some((winner) => winner.accountId === accountId && isRealWin(winner));
 
         if (!heroWon) {
             if (pendingVictoryHandIdRef.current === latestCompletedHand.handId) {

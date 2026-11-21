@@ -1,5 +1,5 @@
 import { compareEvaluatedHands, evaluateHoldemHand } from "./hand-evaluator";
-import { formatNumber, parseOptionalWholeNumber, parseRequiredWholeNumber } from "./room-client-helpers";
+import { formatNumber, isRealWin, parseOptionalWholeNumber, parseRequiredWholeNumber } from "./room-client-helpers";
 import type { ArchivedHandRecord, Card, HandActionRecord, LastHandResult, RevealMode, RoomPlayer, RoomSnapshot } from "./room-types";
 
 const BIG_RAISE_SUGGESTED_EMOJIS = ["😮", "🤨", "😤", "🔥"] as const;
@@ -1400,7 +1400,7 @@ function buildBigWinSuggestedGestureTrigger(
         return null;
     }
 
-    const topWinner = snapshot.lastCompletedHand.winners.reduce<LastHandResult["winners"][number] | null>((currentTopWinner, winner) => {
+    const topWinner = snapshot.lastCompletedHand.winners.filter(isRealWin).reduce<LastHandResult["winners"][number] | null>((currentTopWinner, winner) => {
         if (!currentTopWinner || winner.amountWon > currentTopWinner.amountWon) {
             return winner;
         }

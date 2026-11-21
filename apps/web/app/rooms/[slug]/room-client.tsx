@@ -38,6 +38,7 @@ import {
     parseRequiredWholeNumber,
     PokerCard,
     resolveQueuedHeroAction,
+    isRealWin,
     safeParse,
     VictoryConfettiCanvas,
     type QueuedHeroAction,
@@ -285,6 +286,8 @@ export function RoomClient({
     const [session, setSession] = useState<SessionState | null>(null);
     // Read by request helpers so a fresh sign-in is used before React re-renders.
     const sessionTokenRef = useRef<string | undefined>(undefined);
+    // The hand:actionCount the hero last sent an action for, so a double tap only sends once.
+    const sentActionKeyRef = useRef<string | null>(null);
     const [accountId, setAccountId] = useState<string | undefined>(initialAccountId);
     const [displayName, setDisplayName] = useState("");
     const [roomPassword, setRoomPassword] = useState("");
@@ -842,7 +845,11 @@ export function RoomClient({
                 }
 
                 if (payload.type === "room_snapshot") {
-                    setSnapshot(payload.payload as RoomSnapshot);
+                    const nextSnapshot = payload.payload as RoomSnapshot;
+                    // The server leaves out recent hands when they have not changed since its last message.
+                    setSnapshot((previous) => nextSnapshot.recentCompletedHands
+                        ? nextSnapshot
+                        : { ...nextSnapshot, recentCompletedHands: previous?.recentCompletedHands ?? [] });
                     return;
                 }
 
@@ -1003,13 +1010,19 @@ export function RoomClient({
         }
     }, [rebuyAmount, seatRequestStack, snapshot]);
 
+    // Refill the admin form only when the panel opens or the saved settings change, not on every
+    // snapshot, so in-progress edits survive table activity.
+    const savedAdminOptionsKey = snapshot
+        ? JSON.stringify([snapshot.adminOptions, snapshot.autoStartNextHand, snapshot.autoStartDelaySeconds, snapshot.blindState.schedule])
+        : null;
+
     useEffect(() => {
         if (openMenuPanel !== "admin" || !snapshot) {
             return;
         }
 
         setAdminOptionsDraft(buildAdminOptionsDraft(snapshot));
-    }, [openMenuPanel, snapshot]);
+    }, [openMenuPanel, savedAdminOptionsKey]);
 
     useEffect(() => {
         if (!snapshot) {
@@ -1352,7 +1365,7 @@ export function RoomClient({
         && !isAllInRunoutAnimating
         && accountId
         && latestCompletedHand
-        && latestCompletedHand.winners.some((winner) => winner.accountId === accountId)
+        && latestCompletedHand.winners.some((winner) => winner.accountId === accountId && isRealWin(winner))
         && Number.isFinite(latestCompletedHandConcludedAtMs)
         && turnClockNow - latestCompletedHandConcludedAtMs <= VICTORY_CONFETTI_DURATION_MS,
     );
@@ -1717,6 +1730,9 @@ export function RoomClient({
                                 <button className="button button--secondary table-menu-drawer__button" type="button" onClick={() => void handleStartHand()} disabled={isMutating || !canAdminStartHand || snapshot.status === "paused"}>
                                     {readyPlayerCount >= 2 ? "Start next hand" : "Need 2 ready players"}
                                 </button>
+                                <button className="button button--danger table-menu-drawer__button" type="button" onClick={() => void handleWashHand()} disabled={isMutating || !currentHand}>
+                                    Wash hand and refund
+                                </button>
                                 <button className="button button--danger table-menu-drawer__button" type="button" onClick={() => void handleStopTable()} disabled={isMutating || Boolean(currentHand)}>
                                     Stop table
                                 </button>
@@ -1724,7 +1740,7 @@ export function RoomClient({
                                     Archive table
                                 </button>
                             </div>
-                            {currentHand ? <p className="muted-copy">Stop and archive become available once the current hand is finished.</p> : null}
+                            {currentHand ? <p className="muted-copy">If a hand gets stuck, wash it: everyone gets back what they put in and the next hand starts. Stop and archive become available once the current hand is finished.</p> : null}
                         </section>
 
                         <section className="table-admin-card">
@@ -2672,7 +2688,7 @@ export function RoomClient({
                                         ].filter(Boolean).join(" ")}
                                         data-hotkey={!isPhoneViewport ? "b" : undefined}
                                         type="button"
-                                        onClick={() => void handlePlayerAction("bet")}
+                                        onClick={() => void handlePlayerAction("bet", minimumWagerTarget ?? undefined)}
                                         disabled={isMutating}
                                     >
                                         Bet {formatNumber(minimumWagerTarget ?? 0)}
@@ -3295,7 +3311,11 @@ export function RoomClient({
                 throw new Error(payload.error ?? options.fallbackError);
             }
 
-            if (options.applySnapshot) {
+            // Every room write is also broadcast over the socket, and that broadcast can already carry a
+            // newer state than this reply, so the reply only fills in when the socket is down.
+            const socketIsOpen = socketRef.current?.readyState === WebSocket.OPEN;
+
+            if (options.applySnapshot && (!socketIsOpen || path.endsWith("/join"))) {
                 setSnapshot(payload as unknown as RoomSnapshot);
             }
 
@@ -3637,17 +3657,29 @@ export function RoomClient({
         });
     }
 
-    async function handlePlayerAction(actionType: HeroActionState["allowedActions"][number]) {
-        if (!accountId) {
+    async function handlePlayerAction(actionType: HeroActionState["allowedActions"][number], amount?: number) {
+        const hand = snapshot?.currentHand;
+
+        if (!accountId || !hand) {
+            return;
+        }
+
+        const actionKey = `${hand.id}:${hand.actions.length}`;
+
+        if (sentActionKeyRef.current === actionKey) {
             return;
         }
 
         const payload: Record<string, unknown> = {
             accountId,
             actionType,
+            handId: hand.id,
+            actionCount: hand.actions.length,
         };
 
-        if (actionType === "bet" || actionType === "raise") {
+        if (amount !== undefined) {
+            payload.amount = amount;
+        } else if (actionType === "bet" || actionType === "raise") {
             try {
                 if (!heroActionState) {
                     throw new Error("This action is not available right now.");
@@ -3660,7 +3692,15 @@ export function RoomClient({
             }
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/action`, payload);
+        sentActionKeyRef.current = actionKey;
+
+        try {
+            await submitRoomMutation(`/v1/rooms/${slug}/action`, payload);
+        } catch {
+            sentActionKeyRef.current = null;
+            return;
+        }
+
         setActionPanelScreen("buttons");
     }
 
@@ -4041,6 +4081,14 @@ export function RoomClient({
             accountId,
             isPaused: snapshot.status !== "paused",
         });
+    }
+
+    async function handleWashHand() {
+        if (!accountId || !window.confirm("Wash this hand? Every player gets back exactly what they put in, and nobody wins it.")) {
+            return;
+        }
+
+        await submitRoomMutation(`/v1/rooms/${slug}/admin/wash-hand`, { accountId }).catch(() => undefined);
     }
 
     async function handleStopTable() {

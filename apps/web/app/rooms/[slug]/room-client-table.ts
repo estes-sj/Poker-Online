@@ -5,6 +5,7 @@ import {
     formatNumber,
     formatSeatActionBubble,
     getAvatarLabel,
+    isRealWin,
 } from "./room-client-helpers";
 import { getSeatMediaPlacement, type EquityTrend } from "./room-client-state";
 import type { MediaParticipantState } from "./media-types";
@@ -283,7 +284,7 @@ export function buildTableSeats(
             ? snapshot?.pendingSeatRequests.find((request) => request.accountId === accountId && request.seatIndex === seatIndex) ?? null
             : null;
         const winningEntry = !currentHand && !suppressWinnerHighlights && player
-            ? snapshot?.lastCompletedHand?.winners.find((winner) => winner.accountId === player.accountId) ?? null
+            ? snapshot?.lastCompletedHand?.winners.find((winner) => winner.accountId === player.accountId && isRealWin(winner)) ?? null
             : null;
         const liveRunoutHandLabel = player ? runoutHandLabelByAccount.get(player.accountId) ?? null : null;
         const displayedStack = player ? getDisplayedPlayerStack(player, pendingRunoutWinners) : null;
