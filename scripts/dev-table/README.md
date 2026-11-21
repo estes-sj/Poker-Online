@@ -28,3 +28,29 @@ CHROMIUM_PATH=/path/to/chrome node scripts/dev-table/shoot.mjs /tmp/seed.json /t
 `/rooms/sample-table` is the static demo table, with mocked camera tiles and reactions. Shoot it with a seed file whose `url` points there.
 
 Tear down with `docker compose -f scripts/dev-table/compose.yml down`. Postgres runs on tmpfs, so data does not survive.
+
+## Soak test
+
+`soak.mjs` plays a full 10-player session against the dev stack. It also checks the table and records metrics as it goes.
+
+Setup:
+- Registers 10 accounts and seats them through seat requests.
+- Plays over WebSocket and HTTP, the same way the web client does.
+- Covers run it twice votes, rebuys and re-seats after busting, slow players and turn timeouts.
+
+Checks on every snapshot:
+- chip conservation (buy-ins = chips on the table + cash-outs)
+- hand count never skips or goes back
+- no stalls
+- no hidden cards sent
+- no 5xx errors
+
+Every 10 hands it writes action latency, room state size and game memory to `metrics.csv`.
+
+```sh
+node scripts/dev-table/soak.mjs --hands 150 --seed 1 --out /tmp/soak
+# Chaos options: --flaky-ws, --double-submit, --burst, and --restart --restart-cmd "<restart the game service>"
+# Real browsers: --browsers 10 [--media] --web http://localhost:3100 (needs CHROMIUM_PATH and playwright-core, as for shoot.mjs)
+```
+
+It exits non-zero if anything was flagged. Each problem is written to `violations.jsonl`, and browser console or page errors go to `browser-issues.jsonl`.
