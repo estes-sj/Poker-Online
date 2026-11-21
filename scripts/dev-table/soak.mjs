@@ -60,11 +60,17 @@ function violation(kind, detail) {
 
 async function call(base, path, body, token, method = "POST") {
   const startedAt = Date.now();
-  const response = await fetch(`${base}${path}`, {
-    method,
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
-  });
+  let response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      method,
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+    });
+  } catch (error) {
+    // The server being down (a restart under --restart) is not a test failure by itself.
+    return { ok: false, status: 0, json: { error: `network: ${error.cause?.code ?? error.message}` }, ms: Date.now() - startedAt };
+  }
   const text = await response.text();
   let json = null;
   try { json = text ? JSON.parse(text) : null; } catch { json = text; }
@@ -423,7 +429,9 @@ async function openBrowser(player, browser) {
       browserIssues.missingDecisionId += 1;
       browserIssue("missing_decision_id", `${player.name}: ${request.postData()}`);
     }
-    const betLabel = /^bet ([\d,]+)$/.exec(player.lastClickedLabel ?? "");
+    // Only a bet request answers a "Bet N" click; the label is consumed so later requests are not compared.
+    const betLabel = body.actionType === "bet" ? /^bet ([\d,]+)$/.exec(player.lastClickedLabel ?? "") : null;
+    player.lastClickedLabel = null;
     if (betLabel && body.amount !== Number(betLabel[1].replaceAll(",", ""))) {
       browserIssues.wrongBetAmount += 1;
       browserIssue("wrong_bet_amount", `${player.name} clicked "${player.lastClickedLabel}" but sent ${body.amount}`);
