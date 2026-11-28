@@ -38,12 +38,22 @@ Setup:
 - Plays over WebSocket and HTTP, the same way the web client does.
 - Covers run it twice votes, rebuys and re-seats after busting, slow players and turn timeouts.
 
+- An 11th account competes for the 10 seats, so seat requests at a full table get exercised.
+- Players sit out for 1-3 hands, leave between hands and come back, and the host pauses for 5-10s every ~30 hands.
+- `--shrink` sits out everyone but the first two players for hands 40-54, so the table plays heads-up and then refills.
+
 Checks on every snapshot:
 - chip conservation (buy-ins = chips on the table + cash-outs)
 - hand count never skips or goes back
 - no stalls
 - no hidden cards sent
 - no 5xx errors
+- never more than 10 seated players, never two on one seat
+- the button moves to the next seat dealt into each hand
+- each finished hand pays out exactly its pot
+- nothing moves while the table is paused
+
+At the end it pauses the table and checks `RoomHandHistory`: one row per finished hand, none missing, each paying out its pot.
 
 Every 10 hands it writes action latency, room state size and game memory to `metrics.csv`.
 
@@ -54,3 +64,27 @@ node scripts/dev-table/soak.mjs --hands 150 --seed 1 --out /tmp/soak
 ```
 
 It exits non-zero if anything was flagged. Each problem is written to `violations.jsonl`, and browser console or page errors go to `browser-issues.jsonl`.
+
+## Testing a full table
+
+| When | What | Time |
+|------|------|------|
+| Every commit | `pnpm typecheck && pnpm test` (domain rules + 10-seat fuzz) | 1-2 min |
+| Before every deploy | `scripts/dev-table/gate.sh` | ~60 min |
+| Before UI or WebSocket changes | `soak.mjs --hands 60 --browsers 10 --media`, then `shoot.mjs` at 393x852 and 375x667 on a full seed | ~30 min |
+| Before big releases | Real-people session, checklist below | ~45 min |
+
+`gate.sh` runs three soak runs and stops at the first failure: clean (150 hands, `--shrink`), chaos (`--flaky-ws --double-submit --burst`), and restart (`--restart`). It uses API/game on :14100/:14200 if they answer, otherwise it starts this compose stack. Images come from `docker compose build`, so build first when testing new code. Set `RESTART_CMD` to restart the game service when it runs outside compose, or the restart run is skipped.
+
+Real-people checklist (10 phones and laptops):
+- [ ] all 10 seat requests approved; an 11th person is refused cleanly
+- [ ] all-in with side pots pays the right players
+- [ ] run it twice vote, both boards shown
+- [ ] rebuy after busting
+- [ ] sit out, then come back
+- [ ] leave between hands and re-seat
+- [ ] host pause and resume, mid-hand
+- [ ] phone to background mid-hand, then back: table catches up
+- [ ] cam and mic on for all 10 tiles
+- [ ] chat and reactions
+- [ ] hand history matches what people saw

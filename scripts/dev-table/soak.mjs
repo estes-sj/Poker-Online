@@ -12,7 +12,11 @@
 //                        http://localhost:3100); 60% phone, 40% desktop. Needs playwright-core in
 //                        PLAYWRIGHT_DIR (default ~/.cache/poker-shot) and CHROMIUM_PATH.
 //     [--media]          browser players on phones also turn on fake cam and mic
-import { execSync } from "node:child_process";
+//     [--shrink]         everyone but the first two sits out for hands 40-54, so the table plays heads-up and then refills
+//
+// Always on: an 11th account competes for the 10 seats, players sit out and leave between hands,
+// and the host pauses the table every ~30 hands.
+import { execFileSync, execSync } from "node:child_process";
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -47,7 +51,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 mkdirSync(OUT, { recursive: true });
 const violations = [];
-const counters = { actions: 0, actionErrors: 0, staleAccepted: 0, http5xx: 0, timeouts: 0, rebuys: 0, reseats: 0, restarts: 0, wsDrops: 0, wsBytes: 0, ritVotes: 0 };
+const counters = { actions: 0, actionErrors: 0, staleAccepted: 0, http5xx: 0, timeouts: 0, rebuys: 0, reseats: 0, restarts: 0, wsDrops: 0, wsBytes: 0, ritVotes: 0, sitOuts: 0, leaves: 0, pauses: 0, fullTableSeatTries: 0, headsUpHands: 0 };
 const latencies = [];
 const errorSamples = {};
 
@@ -92,8 +96,9 @@ async function must(base, path, body, token, method) {
 // ---- setup -------------------------------------------------------------------------------
 const suffix = Date.now().toString(36);
 const slug = `soak-${suffix}`;
-// One long name to check that seats truncate it cleanly.
-const NAMES = ["Sam", "Priya", "Rex", "Talia", "Wes", "Mira", "Leo", "Jules", "Nina", "Bartholomew Jonesworth"];
+// One long name to check that seats truncate it cleanly. Eleven players for ten seats, so someone always waits.
+const NAMES = ["Sam", "Priya", "Rex", "Talia", "Wes", "Mira", "Leo", "Jules", "Nina", "Bartholomew Jonesworth", "Zed"];
+const SEATS = 10;
 const players = [];
 
 for (const [index, name] of NAMES.entries()) {
@@ -111,6 +116,7 @@ for (const [index, name] of NAMES.entries()) {
     socket: null,
     pendingKey: null,
     lastSeatAttempt: 0,
+    sitOutUntilHand: 0,
   });
 }
 
@@ -118,7 +124,7 @@ const admin = players[0];
 await must(GAME, "/v1/rooms", {
   slug,
   name: "Soak Test",
-  maxPlayers: 10,
+  maxPlayers: SEATS,
   startingStack: 5_000,
   autoStartNextHand: true,
   autoStartDelaySeconds: 2,
@@ -134,7 +140,7 @@ await must(GAME, "/v1/rooms", {
 }, admin.token);
 await must(GAME, `/v1/rooms/${slug}/seat`, { displayName: admin.name, seatIndex: 0 }, admin.token);
 
-for (const player of players.slice(1)) {
+for (const player of players.slice(1, SEATS)) {
   await must(GAME, `/v1/rooms/${slug}/seat`, { displayName: player.name, seatIndex: player.index }, player.token);
 }
 
@@ -142,7 +148,7 @@ let snapshot = await must(GAME, `/v1/rooms/${slug}`, null, admin.token, "GET");
 for (const request of snapshot.pendingSeatRequests) {
   await must(GAME, `/v1/rooms/${slug}/seat-request/decision`, { requestId: request.id, approved: true }, admin.token);
 }
-for (const player of players) {
+for (const player of players.slice(0, SEATS)) {
   await must(GAME, `/v1/rooms/${slug}/ready`, { isReady: true }, player.token);
 }
 await must(GAME, `/v1/rooms/${slug}/start`, {}, admin.token);
@@ -265,6 +271,15 @@ let lastProgressKey = "";
 let lastProgressAt = Date.now();
 let lastHandCount = 0;
 let stallReported = false;
+let lastDealt = null; // { handNumber, dealerSeat }
+const checkedPots = new Set();
+let pausedKey = null;
+
+function dealtInSeats(next) {
+  const hand = next.currentHand;
+  const ids = new Set([...Object.keys(hand.contributions ?? {}), ...(hand.playersToAct ?? []), ...hand.foldedAccountIds, ...hand.actions.map((action) => action.actorAccountId)]);
+  return next.players.filter((player) => ids.has(player.accountId)).map((player) => player.seatIndex).sort((left, right) => left - right);
+}
 
 function progressKey(next) {
   const hand = next.currentHand;
@@ -291,6 +306,45 @@ function checkTable(next) {
   const onTable = next.players.reduce((sum, player) => sum + player.stack, 0) + (next.currentHand?.pot ?? 0);
   if (bought !== onTable + cashedOut) {
     violation("chip_conservation", { handCount: next.handCount, bought, onTable, cashedOut, diff: bought - onTable - cashedOut });
+  }
+
+  const seats = next.players.map((player) => player.seatIndex);
+  if (seats.length > SEATS || new Set(seats).size !== seats.length || seats.some((seat) => seat < 0 || seat >= SEATS)) {
+    violation("seat_overflow", { seats });
+  }
+
+  const hand = next.currentHand;
+  // The button moves to the next seat dealt into the new hand, wrapping around.
+  if (hand && hand.handNumber !== lastDealt?.handNumber) {
+    const dealt = dealtInSeats(next);
+    if (dealt.length === 2) counters.headsUpHands += 1;
+    if (lastDealt && hand.handNumber === lastDealt.handNumber + 1 && dealt.length > 0) {
+      const expected = dealt.find((seat) => seat > lastDealt.dealerSeat) ?? dealt[0];
+      if (hand.dealerSeat !== expected) {
+        violation("button_skip", { handNumber: hand.handNumber, previous: lastDealt.dealerSeat, dealerSeat: hand.dealerSeat, expected, dealt });
+      }
+    }
+    lastDealt = { handNumber: hand.handNumber, dealerSeat: hand.dealerSeat };
+  }
+
+  const done = next.lastCompletedHand;
+  if (done && !checkedPots.has(done.handId)) {
+    checkedPots.add(done.handId);
+    const paid = done.winners.reduce((sum, winner) => sum + winner.amountWon, 0);
+    if (paid !== done.totalPot) {
+      violation("pot_mismatch", { handNumber: done.handNumber, totalPot: done.totalPot, paid });
+    }
+  }
+
+  // Nothing at the table may move while the host has it paused.
+  const handKey = `${hand?.id ?? "-"}:${hand?.actions.length ?? "-"}:${hand?.street ?? "-"}`;
+  if (next.status !== "paused") {
+    pausedKey = null;
+  } else if (pausedKey === null) {
+    pausedKey = handKey;
+  } else if (pausedKey !== handKey) {
+    violation("paused_progress", { from: pausedKey, to: handKey });
+    pausedKey = handKey;
   }
 }
 
@@ -325,6 +379,28 @@ async function housekeeping() {
         }
       }
 
+      const handCount = next.handCount;
+      const shrinking = flag("shrink") && handCount >= 40 && handCount < 55;
+      const wantsOut = (shrinking && player.index > 1) || handCount < player.sitOutUntilHand;
+      if (me && me.isSittingOut !== wantsOut) {
+        await call(GAME, `/v1/rooms/${slug}/sit-out`, { isSittingOut: wantsOut }, player.token);
+        continue;
+      }
+      if (me && player !== admin && !shrinking && !me.isSittingOut && random() < 0.002) {
+        // Sit out for 1-3 hands, then come back.
+        player.sitOutUntilHand = handCount + 1 + Math.floor(random() * 3);
+        counters.sitOuts += 1;
+        continue;
+      }
+      if (me && player !== admin && !next.currentHand && me.stack > 0 && random() < 0.002) {
+        const left = await call(GAME, `/v1/rooms/${slug}/leave-seat`, {}, player.token);
+        if (left.ok) {
+          counters.leaves += 1;
+          player.lastSeatAttempt = Date.now() + 5_000 + random() * 15_000; // stay away a while
+        }
+        continue;
+      }
+
       if (me && me.stack === 0 && !next.currentHand && !next.pendingRebuyRequests.some((request) => request.accountId === player.accountId)) {
         const rebuy = await call(GAME, `/v1/rooms/${slug}/rebuy`, { amount: next.buyInState.minRebuyAmount }, player.token);
         if (rebuy.ok) counters.rebuys += 1;
@@ -333,10 +409,14 @@ async function housekeeping() {
       } else if (!me && !next.pendingSeatRequests.some((request) => request.accountId === player.accountId) && Date.now() - player.lastSeatAttempt > 3_000) {
         player.lastSeatAttempt = Date.now();
         const taken = new Set(next.players.map((entry) => entry.seatIndex));
-        const seatIndex = Array.from({ length: 10 }, (_, index) => index).find((index) => !taken.has(index));
+        const seatIndex = Array.from({ length: SEATS }, (_, index) => index).find((index) => !taken.has(index));
         if (seatIndex !== undefined) {
           const seat = await call(GAME, `/v1/rooms/${slug}/seat`, { displayName: player.name, seatIndex }, player.token);
           if (seat.ok) counters.reseats += 1;
+        } else {
+          // Table is full: asking for a taken seat must be refused cleanly (5xx and overflow are caught elsewhere).
+          counters.fullTableSeatTries += 1;
+          await call(GAME, `/v1/rooms/${slug}/seat`, { displayName: player.name, seatIndex: Math.floor(random() * SEATS) }, player.token);
         }
       }
     }
@@ -347,8 +427,20 @@ async function housekeeping() {
 // ---- chaos -------------------------------------------------------------------------------
 async function chaos() {
   let lastRestartHand = 0;
+  let lastPauseHand = 0;
   while (!stopped) {
     await sleep(1_000);
+    if ((admin.snapshot?.handCount ?? 0) - lastPauseHand >= 30) {
+      lastPauseHand = admin.snapshot.handCount;
+      const paused = await call(GAME, `/v1/rooms/${slug}/admin/pause`, { isPaused: true }, admin.token);
+      if (paused.ok) {
+        counters.pauses += 1;
+        await sleep(5_000 + random() * 5_000);
+        for (let tries = 0; tries < 10 && !(await call(GAME, `/v1/rooms/${slug}/admin/pause`, { isPaused: false }, admin.token)).ok; tries += 1) {
+          await sleep(1_000);
+        }
+      }
+    }
     if (flag("flaky-ws") && random() < 0.08) {
       const player = players[Math.floor(random() * players.length)];
       if (player.socket) {
@@ -547,6 +639,26 @@ while ((admin.snapshot?.handCount ?? 0) < HANDS) {
 
 stopped = true;
 players.forEach((player) => player.socket?.close());
+
+// ---- ledger: every finished hand must be stored once, and pay out exactly its pot ---------
+let ledger = "unreadable";
+try {
+  // Pause first so no hand finishes between reading the room and reading the database.
+  await call(GAME, `/v1/rooms/${slug}/admin/pause`, { isPaused: true }, admin.token);
+  await sleep(1_000);
+  const final = await must(GAME, `/v1/rooms/${slug}`, null, admin.token, "GET");
+  const completed = final.handCount - (final.currentHand ? 1 : 0);
+  const sql = `select count(*), count(distinct h."handNumber"), coalesce(max(h."handNumber"), 0),
+    count(*) filter (where (h.record->>'totalPot')::int <> (select coalesce(sum((w->>'amountWon')::int), 0) from jsonb_array_elements(h.record->'winners') w))
+    from "RoomHandHistory" h join "Room" r on r.id = h."roomId" where r.slug = '${slug}'`;
+  const [rows, distinct, maxHand, badPots] = execFileSync("docker", ["exec", PG_CONTAINER, "psql", "-U", "postgres", "-d", "poker", "-tAc", sql], { encoding: "utf8" }).trim().split("|").map(Number);
+  ledger = { completed, rows, distinct, maxHand, badPots };
+  if (rows !== completed || distinct !== rows || maxHand !== completed || badPots > 0) {
+    violation("ledger_mismatch", ledger);
+  }
+} catch (error) {
+  console.warn(`ledger check skipped: ${error.message.split("\n")[0]}`);
+}
 const summary = {
   slug,
   seed: Number(option("seed", 1)),
@@ -556,6 +668,7 @@ const summary = {
   counters,
   actionErrorSamples: errorSamples,
   browserIssues: BROWSERS > 0 ? browserIssues : undefined,
+  ledger,
   violations: violations.length,
   violationKinds: violations.reduce((kinds, entry) => ({ ...kinds, [entry.kind]: (kinds[entry.kind] ?? 0) + 1 }), {}),
 };
