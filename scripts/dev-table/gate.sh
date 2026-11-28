@@ -3,8 +3,7 @@
 #   scripts/dev-table/gate.sh [out-dir]
 # Uses API/game on :14100/:14200 if they already answer, otherwise starts scripts/dev-table/compose.yml
 # (which runs the poker-api/poker-game images, so build them first to test current code).
-# RESTART_CMD restarts the game service for the restart run; it defaults to the compose container
-# when this script started the stack, and the run is skipped when it cannot be known.
+# The crash run starts its own game service from source on :14300 (game-proc.sh) so it can kill it.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 OUT="${1:-/tmp/gate-$(date +%s)}"
@@ -18,7 +17,6 @@ if ! healthy; then
   for _ in $(seq 60); do healthy && break; sleep 2; done
   healthy || { echo "dev stack did not come up"; exit 1; }
 fi
-[ "$started" = 1 ] && RESTART_CMD="${RESTART_CMD:-docker restart pokerdev-game-1}"
 
 failed=0
 run() {
@@ -33,11 +31,11 @@ mkdir -p "$OUT"
 run clean --hands 150 --seed 1 --shrink
 [ "$failed" = 0 ] && run chaos --hands 100 --seed 2 --flaky-ws --double-submit --burst
 if [ "$failed" = 0 ]; then
-  if [ -n "${RESTART_CMD:-}" ]; then
-    run restart --hands 100 --seed 3 --restart --restart-cmd "$RESTART_CMD"
-  else
-    echo "SKIP restart: set RESTART_CMD to restart the running game service"
-  fi
+  P=scripts/dev-table/game-proc.sh
+  $P start || exit 1
+  # 5 break kinds x 7 hand phases, one break every 4 hands.
+  DEV_GAME_URL=http://localhost:14300 run crash --hands 160 --seed 3 --crash --kill-cmd "$P kill" --term-cmd "$P term" --start-cmd "$P start"
+  $P stop
 fi
 
 [ "$started" = 1 ] && $COMPOSE stop api game >/dev/null

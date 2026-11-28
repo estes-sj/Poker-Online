@@ -12,6 +12,10 @@
 //                        http://localhost:3100); 60% phone, 40% desktop. Needs playwright-core in
 //                        PLAYWRIGHT_DIR (default ~/.cache/poker-shot) and CHROMIUM_PATH.
 //     [--media]          browser players on phones also turn on fake cam and mic
+//     [--crash]          every --break-every (4) hands break the game at a chosen point (preflop, flop, turn, river, run it
+//                        twice vote, all-in runout, between hands) by one of: SIGKILL and restart, SIGKILL
+//                        and stay down 40s, SIGTERM and restart, Postgres paused 3-15s, host washes the hand.
+//                        --crash-kinds picks a subset, e.g. "db,wash". Kill kinds need --kill-cmd, --term-cmd and --start-cmd (see game-proc.sh).
 //     [--shrink]         everyone but the first two sits out for hands 40-54, so the table plays heads-up and then refills
 //
 // Always on: an 11th account competes for the 10 seats, players sit out and leave between hands,
@@ -34,6 +38,11 @@ const GAME_WS = GAME.replace(/^http/, "ws") + "/ws";
 const HANDS = Number(option("hands", 150));
 const OUT = option("out", `/tmp/soak-${Date.now().toString(36)}`);
 const RESTART_CMD = option("restart-cmd", null);
+const KILL_CMD = option("kill-cmd", null);
+const TERM_CMD = option("term-cmd", null);
+const START_CMD = option("start-cmd", null);
+// After a break the table must move again within a turn timeout (20s) plus slack.
+const RECOVERY_MS = Number(option("recovery-ms", 45_000));
 const GAME_PID_CMD = option("pid-cmd", null);
 const PG_CONTAINER = option("pg", "pokerdev-postgres-1");
 // Turn time + time bank + longest runout (2 boards x 5 cards x 2s) + auto-start delay + slack.
@@ -51,7 +60,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 mkdirSync(OUT, { recursive: true });
 const violations = [];
-const counters = { actions: 0, actionErrors: 0, staleAccepted: 0, http5xx: 0, timeouts: 0, rebuys: 0, reseats: 0, restarts: 0, wsDrops: 0, wsBytes: 0, ritVotes: 0, sitOuts: 0, leaves: 0, pauses: 0, fullTableSeatTries: 0, headsUpHands: 0 };
+const counters = { actions: 0, actionErrors: 0, staleAccepted: 0, http5xx: 0, timeouts: 0, rebuys: 0, reseats: 0, restarts: 0, wsDrops: 0, wsBytes: 0, ritVotes: 0, sitOuts: 0, leaves: 0, pauses: 0, fullTableSeatTries: 0, headsUpHands: 0, breaks: 0, washes: 0, http5xxDuringDbOutage: 0 };
+const recoveries = [];
+let dbDown = false;
 const latencies = [];
 const errorSamples = {};
 
@@ -78,7 +89,9 @@ async function call(base, path, body, token, method = "POST") {
   const text = await response.text();
   let json = null;
   try { json = text ? JSON.parse(text) : null; } catch { json = text; }
-  if (response.status >= 500) {
+  if (response.status >= 500 && dbDown) {
+    counters.http5xxDuringDbOutage += 1; // expected while --crash has Postgres paused
+  } else if (response.status >= 500) {
     counters.http5xx += 1;
     violation("http_5xx", `${method} ${path} ${response.status} ${text.slice(0, 200)}`);
   }
@@ -451,6 +464,7 @@ async function chaos() {
         setTimeout(() => !stopped && !player.socket && connect(player), 500 + random() * 5_500);
       }
     }
+    if (flag("crash")) await maybeBreak();
     const handCount = admin.snapshot?.handCount ?? 0;
     if (flag("restart") && RESTART_CMD && admin.snapshot?.currentHand && handCount - lastRestartHand >= 25) {
       lastRestartHand = handCount;
@@ -458,6 +472,95 @@ async function chaos() {
       console.log(`restarting game at hand ${handCount}`);
       execSync(RESTART_CMD, { stdio: "inherit" });
     }
+  }
+}
+
+// ---- crash and recover --------------------------------------------------------------------
+const PHASES = ["preflop", "flop", "turn", "river", "rit", "runout", "between"];
+const KINDS = option("crash-kinds", "kill,kill-long,term,db,wash").split(",");
+let breakNumber = 0;
+const BREAK_EVERY = Number(option("break-every", 4));
+let nextBreakHand = 5;
+let phaseWaitStartedAt = 0;
+
+function phaseOf(next) {
+  const hand = next?.currentHand;
+  if (hand?.runItTwicePrompt) return "rit";
+  if (hand) return hand.street;
+  const startsAt = next?.nextHandStartsAt ? Date.parse(next.nextHandStartsAt) : 0;
+  if (startsAt <= Date.now()) return null;
+  return next.lastCompletedHand?.allInRunout ? "runout" : "between";
+}
+
+function run(command) {
+  try {
+    execSync(command, { stdio: "inherit" });
+  } catch (error) {
+    violation("break_command_failed", `${command}: ${error.message.split("\n")[0]}`);
+  }
+}
+
+async function maybeBreak() {
+  const next = admin.snapshot;
+  if (!next || next.handCount < nextBreakHand || next.status === "paused") return;
+  // Phases rotate every break and kinds every full phase cycle, so each kind meets each phase.
+  const phase = PHASES[breakNumber % PHASES.length];
+  const kind = KINDS[Math.floor(breakNumber / PHASES.length) % KINDS.length];
+  if (kind === "wash" && (phase === "runout" || phase === "between")) {
+    breakNumber += 1; // no hand to wash
+    return;
+  }
+  if (phaseWaitStartedAt === 0) phaseWaitStartedAt = Date.now();
+  if (phaseOf(next) !== phase) {
+    // Run it twice votes and runouts are rare; give up on a phase after 3 minutes.
+    if (Date.now() - phaseWaitStartedAt > 180_000) {
+      recoveries.push({ kind, phase, skipped: "phase not reached" });
+      breakNumber += 1;
+      phaseWaitStartedAt = 0;
+    }
+    return;
+  }
+  phaseWaitStartedAt = 0;
+  breakNumber += 1;
+  nextBreakHand = next.handCount + BREAK_EVERY;
+  if (kind.startsWith("kill") || kind === "term") {
+    if (!KILL_CMD || !TERM_CMD || !START_CMD) {
+      recoveries.push({ kind, phase, skipped: "needs --kill-cmd, --term-cmd and --start-cmd" });
+      return;
+    }
+  }
+
+  counters.breaks += 1;
+  const before = progressKey(next);
+  console.log(`break ${counters.breaks}: ${kind} at ${phase}, hand ${next.handCount}`);
+  if (kind === "kill" || kind === "kill-long" || kind === "term") {
+    run(kind === "term" ? TERM_CMD : KILL_CMD);
+    if (kind === "kill-long") await sleep(40_000); // longer than a turn: the timer must still fire after
+    run(START_CMD);
+  } else if (kind === "db") {
+    dbDown = true;
+    run(`docker pause ${PG_CONTAINER}`);
+    await sleep(3_000 + random() * 12_000);
+    run(`docker unpause ${PG_CONTAINER}`);
+    // Requests stuck on the paused database finish just after; let them land before counting 5xx again.
+    setTimeout(() => { dbDown = false; }, 5_000);
+  } else {
+    const washed = await call(GAME, `/v1/rooms/${slug}/admin/wash-hand`, {}, admin.token);
+    if (washed.ok) counters.washes += 1;
+    else recoveries.push({ kind, phase, note: `wash refused: ${washed.json?.error}` });
+  }
+
+  // Recovered once the table moves past where it broke; the stall check still watches overall.
+  const backAt = Date.now();
+  while (!stopped && Date.now() - backAt < RECOVERY_MS) {
+    await sleep(250);
+    if (admin.snapshot && progressKey(admin.snapshot) !== before) break;
+  }
+  const seconds = Math.round((Date.now() - backAt) / 100) / 10;
+  recoveries.push({ kind, phase, hand: next.handCount, recoveredSeconds: seconds });
+  appendFileSync(`${OUT}/recoveries.jsonl`, JSON.stringify(recoveries.at(-1)) + "\n");
+  if (Date.now() - backAt >= RECOVERY_MS) {
+    violation("no_recovery", { kind, phase, hand: next.handCount, waitedSeconds: seconds, status: admin.snapshot?.status, street: admin.snapshot?.currentHand?.street });
   }
 }
 
@@ -653,7 +756,8 @@ try {
     from "RoomHandHistory" h join "Room" r on r.id = h."roomId" where r.slug = '${slug}'`;
   const [rows, distinct, maxHand, badPots] = execFileSync("docker", ["exec", PG_CONTAINER, "psql", "-U", "postgres", "-d", "poker", "-tAc", sql], { encoding: "utf8" }).trim().split("|").map(Number);
   ledger = { completed, rows, distinct, maxHand, badPots };
-  if (rows !== completed || distinct !== rows || maxHand !== completed || badPots > 0) {
+  // Washed hands pay nobody and leave no history row.
+  if (rows !== completed - counters.washes || distinct !== rows || maxHand > completed || badPots > 0) {
     violation("ledger_mismatch", ledger);
   }
 } catch (error) {
@@ -669,6 +773,7 @@ const summary = {
   actionErrorSamples: errorSamples,
   browserIssues: BROWSERS > 0 ? browserIssues : undefined,
   ledger,
+  recoveries: recoveries.length > 0 ? recoveries : undefined,
   violations: violations.length,
   violationKinds: violations.reduce((kinds, entry) => ({ ...kinds, [entry.kind]: (kinds[entry.kind] ?? 0) + 1 }), {}),
 };

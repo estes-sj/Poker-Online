@@ -70,11 +70,32 @@ It exits non-zero if anything was flagged. Each problem is written to `violation
 | When | What | Time |
 |------|------|------|
 | Every commit | `pnpm typecheck && pnpm test` (domain rules + 10-seat fuzz) | 1-2 min |
-| Before every deploy | `scripts/dev-table/gate.sh` | ~60 min |
+| Before every deploy | `scripts/dev-table/gate.sh` | ~2.5 h |
 | Before UI or WebSocket changes | `soak.mjs --hands 60 --browsers 10 --media`, then `shoot.mjs` at 393x852 and 375x667 on a full seed | ~30 min |
 | Before big releases | Real-people session, checklist below | ~45 min |
 
-`gate.sh` runs three soak runs and stops at the first failure: clean (150 hands, `--shrink`), chaos (`--flaky-ws --double-submit --burst`), and restart (`--restart`). It uses API/game on :14100/:14200 if they answer, otherwise it starts this compose stack. Images come from `docker compose build`, so build first when testing new code. Set `RESTART_CMD` to restart the game service when it runs outside compose, or the restart run is skipped.
+`gate.sh` runs three soak runs and stops at the first failure: clean (150 hands, `--shrink`), chaos (`--flaky-ws --double-submit --burst`), and crash (`--crash`, below). It uses API/game on :14100/:14200 if they answer, otherwise it starts this compose stack. Images come from `docker compose build`, so build first when testing new code.
+
+### Breaking a game mid-hand
+
+`--crash` breaks the game every 4 hands (`--break-every`) and checks that the table moves on within 45s (`--recovery-ms`). Breaks rotate through 7 points in a hand (preflop, flop, turn, river, run it twice vote, all-in runout, between hands) and 5 kinds:
+- `kill`: SIGKILL the game service and start it again
+- `kill-long`: SIGKILL and stay down 40s, longer than a turn
+- `term`: SIGTERM and restart, like a deploy
+- `db`: pause Postgres for 3-15s
+- `wash`: the host washes the hand
+
+Each break and its recovery time go to `recoveries.jsonl`. All the usual checks keep running, so a lost hand, lost chips or a double payout also fail the run. `--crash-kinds db,wash` picks a subset.
+
+Kill kinds need a game service the test can kill. `game-proc.sh` runs one from source on :14300 against the dev Postgres:
+
+```sh
+P=scripts/dev-table/game-proc.sh
+$P start
+DEV_GAME_URL=http://localhost:14300 node scripts/dev-table/soak.mjs --hands 160 --crash \
+  --kill-cmd "$P kill" --term-cmd "$P term" --start-cmd "$P start"
+$P stop
+```
 
 Real-people checklist (10 phones and laptops):
 - [ ] all 10 seat requests approved; an 11th person is refused cleanly
