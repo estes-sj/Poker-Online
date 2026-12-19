@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { disconnectPrisma } from "../../../packages/db/src/index.js";
+import { getPublicErrorMessage } from "../../../packages/db/src/public-error.js";
 import { RawData, WebSocket, WebSocketServer } from "ws";
 
 import { registerRoutes } from "./http/routes.js";
@@ -32,6 +33,7 @@ interface ClientMessage {
 
 const WEBSOCKET_HEARTBEAT_INTERVAL_MS = 20_000;
 const RESTART_RECONNECT_GRACE_MS = 30_000;
+const DATABASE_RETRY_DELAY_MS = 1_000;
 
 interface Subscription {
   slug: string;
@@ -98,6 +100,19 @@ export function buildGameServer() {
       sentRecentHandsKeys.set(socket, recentKey);
       socket.send(messageFor(subscription.accountId, !isCurrent));
     }
+  };
+
+  // A timer that hits a database outage has to run again, or the table waits forever for a room update
+  // that only the timer would have caused.
+  const retryAfterDatabaseError = (timers: Map<string, ReturnType<typeof setTimeout>>, slug: string, error: unknown, task: (slug: string) => Promise<void>) => {
+    if (!(error instanceof Error) || !error.name.startsWith("PrismaClient") || timers.has(slug)) {
+      return;
+    }
+
+    timers.set(slug, setTimeout(() => {
+      timers.delete(slug);
+      void task(slug);
+    }, DATABASE_RETRY_DELAY_MS));
   };
 
   const clearAutoStartTimer = (slug: string) => {
@@ -245,6 +260,7 @@ export function buildGameServer() {
       snapshot = await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to read room before scheduled busted-seat cleanup.");
+      retryAfterDatabaseError(bustCleanupTimers, slug, error, executeBustCleanup);
       return;
     }
 
@@ -263,6 +279,7 @@ export function buildGameServer() {
       await registry.cleanupBustedPlayers(slug);
     } catch (error) {
       app.log.debug({ slug, error }, "Scheduled busted-seat cleanup did not resolve cleanly.");
+      retryAfterDatabaseError(bustCleanupTimers, slug, error, executeBustCleanup);
     }
   };
 
@@ -275,6 +292,7 @@ export function buildGameServer() {
       snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule busted-seat cleanup.");
+      retryAfterDatabaseError(bustCleanupTimers, slug, error, scheduleRoomBustCleanup);
       return;
     }
 
@@ -411,6 +429,7 @@ export function buildGameServer() {
       snapshot = await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to read room before scheduled auto-start.");
+      retryAfterDatabaseError(autoStartTimers, slug, error, startScheduledHand);
       return;
     }
 
@@ -437,6 +456,7 @@ export function buildGameServer() {
       });
     } catch (error) {
       app.log.debug({ slug, error }, "Scheduled auto-start did not start a hand.");
+      retryAfterDatabaseError(autoStartTimers, slug, error, startScheduledHand);
     }
   };
 
@@ -449,6 +469,7 @@ export function buildGameServer() {
       snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule room auto-start.");
+      retryAfterDatabaseError(autoStartTimers, slug, error, scheduleRoomAutoStart);
       return;
     }
 
@@ -538,6 +559,12 @@ export function buildGameServer() {
     return Math.max(0, totalBudgetMs - (Date.now() - turnStartedAt));
   };
 
+  // Counted from the start of the turn, so chat and reactions that reschedule the timer do not hold the bot up.
+  const getBotDelayMs = (snapshot: RoomSnapshot): number => {
+    const turnStartedAt = Date.parse(snapshot.turnState.currentTurnStartedAt ?? "");
+    return Number.isNaN(turnStartedAt) ? BOT_ACTION_DELAY_MS : Math.max(0, BOT_ACTION_DELAY_MS - (Date.now() - turnStartedAt));
+  };
+
   const executeBotTurn = async (slug: string) => {
     let snapshot: RoomSnapshot;
 
@@ -545,6 +572,7 @@ export function buildGameServer() {
       snapshot = await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to read room before scheduled bot action.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeBotTurn);
       return;
     }
 
@@ -568,9 +596,12 @@ export function buildGameServer() {
         accountId: actorAccountId,
         actionType: botAction.actionType,
         amount: botAction.amount,
+        handId: actorSnapshot.currentHand!.id,
+        actionCount: actorSnapshot.currentHand!.actions.length,
       });
     } catch (error) {
       app.log.debug({ slug, error }, "Bot auto-action did not resolve cleanly.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeBotTurn);
     }
   };
 
@@ -581,6 +612,7 @@ export function buildGameServer() {
       snapshot = await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to read room before scheduled bot run-it-twice decision.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeBotRunItTwiceDecision);
       return;
     }
 
@@ -598,6 +630,7 @@ export function buildGameServer() {
       });
     } catch (error) {
       app.log.debug({ slug, error }, "Bot run-it-twice decision did not resolve cleanly.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeBotRunItTwiceDecision);
     }
   };
 
@@ -608,6 +641,7 @@ export function buildGameServer() {
       snapshot = await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to read room before scheduled run-it-twice resolution.");
+      retryAfterDatabaseError(runItTwiceResolutionTimers, slug, error, executeRunItTwiceResolution);
       return;
     }
 
@@ -622,6 +656,7 @@ export function buildGameServer() {
       await scheduleRoomTurnTimeout(slug);
     } catch (error) {
       app.log.debug({ slug, error }, "Scheduled run-it-twice resolution did not resolve cleanly.");
+      retryAfterDatabaseError(runItTwiceResolutionTimers, slug, error, executeRunItTwiceResolution);
     }
   };
 
@@ -632,6 +667,7 @@ export function buildGameServer() {
       snapshot = await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to read room before scheduled turn timeout.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeTurnTimeout);
       return;
     }
 
@@ -662,13 +698,17 @@ export function buildGameServer() {
       }
 
       const actionType = heroActionState.allowedActions.includes("check") ? "check" : "fold";
+      // Name the decision that ran out: the player may act right now and already face a new one.
       await registry.actOnHand({
         slug,
         accountId: actorAccountId,
         actionType,
+        handId: actorSnapshot.currentHand!.id,
+        actionCount: actorSnapshot.currentHand!.actions.length,
       });
     } catch (error) {
       app.log.debug({ slug, error }, "Turn timeout auto-action did not resolve cleanly.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeTurnTimeout);
     }
   };
 
@@ -714,6 +754,7 @@ export function buildGameServer() {
       snapshot = await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to read room before scheduled run-it-twice timeout.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeRunItTwiceVoteTimeout);
       return;
     }
 
@@ -732,6 +773,7 @@ export function buildGameServer() {
       await registry.expirePendingRunItTwiceDecision(slug);
     } catch (error) {
       app.log.debug({ slug, error }, "Run-it-twice timeout auto-decline did not resolve cleanly.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, executeRunItTwiceVoteTimeout);
     }
   };
 
@@ -744,6 +786,7 @@ export function buildGameServer() {
       snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule room turn timeout.");
+      retryAfterDatabaseError(turnTimeoutTimers, slug, error, scheduleRoomTurnTimeout);
       return;
     }
 
@@ -764,7 +807,7 @@ export function buildGameServer() {
       turnTimeoutTimers.set(slug, setTimeout(() => {
         turnTimeoutTimers.delete(slug);
         void executeBotRunItTwiceDecision(slug);
-      }, Math.min(BOT_ACTION_DELAY_MS, remainingVoteMs ?? BOT_ACTION_DELAY_MS)));
+      }, Math.min(getBotDelayMs(snapshot), remainingVoteMs ?? BOT_ACTION_DELAY_MS)));
       return;
     }
 
@@ -782,7 +825,7 @@ export function buildGameServer() {
       turnTimeoutTimers.set(slug, setTimeout(() => {
         turnTimeoutTimers.delete(slug);
         void executeBotTurn(slug);
-      }, BOT_ACTION_DELAY_MS));
+      }, getBotDelayMs(snapshot)));
       return;
     }
 
@@ -805,12 +848,18 @@ export function buildGameServer() {
       snapshot = known ?? await registry.getRoomSnapshot(slug);
     } catch (error) {
       app.log.warn({ slug, error }, "Unable to schedule run-it-twice resolution.");
+      retryAfterDatabaseError(runItTwiceResolutionTimers, slug, error, scheduleRunItTwiceResolution);
       return;
     }
 
-    clearRunItTwiceResolutionTimer(slug);
-
     if (!shouldScheduleRunItTwiceResolution(snapshot)) {
+      clearRunItTwiceResolutionTimer(slug);
+      return;
+    }
+
+    // Keep a running timer: chat and reactions also land here, and restarting the delay on each one
+    // would hold up the hand for as long as the table keeps talking.
+    if (runItTwiceResolutionTimers.has(slug)) {
       return;
     }
 
@@ -1204,11 +1253,7 @@ function requireBoolean(value: unknown, fieldName: string): boolean {
 }
 
 function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  return "Unexpected error.";
+  return getPublicErrorMessage(error, "The game server had a problem. Try again.");
 }
 
 function isBotAccountId(accountId: string): boolean {

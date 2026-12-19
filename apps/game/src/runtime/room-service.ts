@@ -79,7 +79,6 @@ export interface RoomGestureRequest {
 export interface RoomChatRequest {
   slug: string;
   accountId: string;
-  displayName?: string;
   content: string;
 }
 

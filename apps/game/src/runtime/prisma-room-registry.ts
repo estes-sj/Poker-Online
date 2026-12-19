@@ -30,6 +30,7 @@ import {
   setPlayerSittingOut,
   startHand,
   TableState,
+  validateSeatIndex,
 } from "@poker/domain";
 
 import { hashSecret, verifySecret } from "./passwords.js";
@@ -1454,6 +1455,8 @@ export class PrismaRoomRegistry implements RoomRegistry {
     );
 
     if (runtimeState.table.adminAccountId !== input.accountId) {
+      validateSeatIndex(runtimeState.table, input.seatIndex);
+
       if (runtimeState.table.players.some((player) => player.accountId === input.accountId)) {
         throw new Error("Player is already seated at this table.");
       }
@@ -1752,7 +1755,8 @@ export class PrismaRoomRegistry implements RoomRegistry {
     }
 
     const seatedPlayer = runtimeState.table.players.find((player) => player.accountId === input.accountId) ?? null;
-    const displayName = input.displayName?.trim() || seatedPlayer?.displayName || input.accountId;
+    const sender = seatedPlayer ?? await this.database.user.findUnique({ where: { id: input.accountId }, select: { displayName: true, username: true } });
+    const displayName = sender?.displayName ?? (sender && "username" in sender ? sender.username : input.accountId);
     const nextRuntimeState: PersistedRoomRuntimeState = {
       ...runtimeState,
       chatMessages: [

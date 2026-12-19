@@ -1,9 +1,16 @@
 import type { FastifyInstance } from "fastify";
 
 import { isGuestMode } from "../../../../packages/db/src/guest-policy.js";
+import { getPublicErrorMessage } from "../../../../packages/db/src/public-error.js";
 import type { RoomRegistry } from "../runtime/room-service.js";
 
 export async function registerRoutes(app: FastifyInstance, registry: RoomRegistry): Promise<void> {
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error(error);
+    const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
+    return reply.code(statusCode).send({ error: getErrorMessage(error) });
+  });
+
   // The acting player always comes from the session token, never from the request body or query.
   app.addHook("preHandler", async (request, reply) => {
     const route = request.routeOptions.url;
@@ -491,7 +498,6 @@ export async function registerRoutes(app: FastifyInstance, registry: RoomRegistr
       const snapshot = await registry.postChatMessage({
         slug: requireString(params.slug, "slug"),
         accountId: requireString(body.accountId, "accountId"),
-        displayName: optionalString(body.displayName),
         content: requireString(body.content, "content"),
       });
 
@@ -980,5 +986,5 @@ function requireRevealMode(value: unknown): "none" | "first" | "second" | "both"
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unexpected game service error.";
+  return getPublicErrorMessage(error, "The game server had a problem. Try again.");
 }

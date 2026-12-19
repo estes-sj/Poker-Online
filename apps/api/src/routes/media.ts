@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 
 import { prisma } from "../../../../packages/db/src/index.js";
 
+import { getPublicErrorMessage } from "../../../../packages/db/src/public-error.js";
+
 import type { AuthService } from "../services/auth-service.js";
 
 interface TurnTlsOverride {
@@ -71,7 +73,7 @@ export async function mediaRoutes(app: FastifyInstance, authService: AuthService
       });
     } catch (error) {
       return reply.code(400).send({
-        error: error instanceof Error ? error.message : "Unable to issue a media token.",
+        error: getPublicErrorMessage(error, "Unable to issue a media token."),
       });
     }
   });

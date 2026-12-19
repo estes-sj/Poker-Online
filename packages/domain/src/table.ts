@@ -1663,7 +1663,7 @@ function cloneTable(table: TableState): TableState {
   };
 }
 
-function validateSeatIndex(table: TableState, seatIndex: number): void {
+export function validateSeatIndex(table: TableState, seatIndex: number): void {
   if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= table.maxPlayers) {
     throw new Error("Seat index is out of range.");
   }

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 
+import { getPublicErrorMessage } from "../../../../packages/db/src/public-error.js";
 import { ForbiddenError, type AuthService } from "../services/auth-service.js";
 import { RateLimiter } from "../services/rate-limit.js";
 
@@ -23,7 +24,7 @@ export async function authRoutes(app: FastifyInstance, authService: AuthService)
       return reply.code(201).send(result);
     } catch (error) {
       return reply.code(400).send({
-        error: error instanceof Error ? error.message : "Unable to register account.",
+        error: getPublicErrorMessage(error, "Unable to register account."),
       });
     }
   });
@@ -44,7 +45,7 @@ export async function authRoutes(app: FastifyInstance, authService: AuthService)
       return reply.send(result);
     } catch (error) {
       return reply.code(401).send({
-        error: error instanceof Error ? error.message : "Unable to sign in.",
+        error: getPublicErrorMessage(error, "Unable to sign in."),
       });
     }
   });
@@ -147,7 +148,7 @@ export async function authRoutes(app: FastifyInstance, authService: AuthService)
 
 function sendError(reply: FastifyReply, error: unknown, fallbackMessage: string) {
   return reply.code(error instanceof ForbiddenError ? 403 : 400).send({
-    error: error instanceof Error ? error.message : fallbackMessage,
+    error: getPublicErrorMessage(error, fallbackMessage),
   });
 }
 

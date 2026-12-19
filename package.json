@@ -11,11 +11,14 @@
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
+    "test:services": "docker compose -f e2e/services.yml up -d --wait",
+    "test:e2e": "playwright test",
     "typecheck": "pnpm -r typecheck",
     "db:generate": "pnpm --filter @poker/db prisma generate",
     "db:push": "pnpm --filter @poker/db prisma db push"
   },
   "devDependencies": {
+    "@playwright/test": "1.64.0",
     "@types/node": "^22.10.1",
     "typescript": "^5.7.2"
   }
