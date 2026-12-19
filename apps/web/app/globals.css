@@ -693,7 +693,7 @@ button {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 500px) {
   .room-shell {
     width: min(100vw - 24px, 100%);
     padding-top: 24px;
@@ -831,7 +831,6 @@ button {
 .table-seat--winner {
   border-color: rgba(244, 208, 104, 0.96);
   box-shadow: 0 0 0 1px rgba(244, 208, 104, 0.4), 0 0 18px rgba(244, 208, 104, 0.34), 0 0 42px rgba(244, 208, 104, 0.22), 0 22px 44px rgba(0, 0, 0, 0.34);
-  animation: winner-seat-glow 1.8s ease-in-out infinite alternate;
 }
 
 .table-seat--revealed {
@@ -1034,7 +1033,6 @@ button {
 .table-seat__equity--leader {
   border-color: rgba(244, 208, 104, 0.54);
   box-shadow: 0 0 0 1px rgba(244, 208, 104, 0.18), 0 0 18px rgba(244, 208, 104, 0.2), 0 12px 24px rgba(0, 0, 0, 0.28);
-  animation: seat-equity-leader-glow 1.4s ease-in-out infinite alternate;
 }
 
 .table-seat__equity--leader .table-seat__equity-value {
@@ -3536,23 +3534,30 @@ button {
   }
 }
 
-@keyframes winner-seat-glow {
-  from {
-    box-shadow: 0 0 0 1px rgba(244, 208, 104, 0.34), 0 0 12px rgba(244, 208, 104, 0.24), 0 0 28px rgba(244, 208, 104, 0.16), 0 22px 44px rgba(0, 0, 0, 0.34);
-  }
+/* The glow pulses by fading a fixed shadow. Animating the shadow itself redraws the seat on every frame, which phones struggle with. */
+.table-seat--winner::after,
+.table-seat__equity--leader::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 1px rgba(255, 223, 131, 0.52), 0 0 20px rgba(255, 223, 131, 0.36), 0 0 48px rgba(255, 223, 131, 0.26);
+  pointer-events: none;
+  animation: glow-pulse 1.8s ease-in-out infinite alternate;
+}
 
-  to {
-    box-shadow: 0 0 0 1px rgba(255, 223, 131, 0.52), 0 0 20px rgba(255, 223, 131, 0.36), 0 0 48px rgba(255, 223, 131, 0.26), 0 24px 48px rgba(0, 0, 0, 0.38);
+@keyframes glow-pulse {
+  from {
+    opacity: 0;
   }
 }
 
-@keyframes seat-equity-leader-glow {
-  from {
-    box-shadow: 0 0 0 1px rgba(244, 208, 104, 0.18), 0 0 12px rgba(244, 208, 104, 0.16), 0 12px 24px rgba(0, 0, 0, 0.28);
-  }
-
-  to {
-    box-shadow: 0 0 0 1px rgba(255, 223, 131, 0.34), 0 0 22px rgba(255, 223, 131, 0.32), 0 16px 28px rgba(0, 0, 0, 0.32);
+@media (prefers-reduced-motion: reduce) {
+  .room-shell *,
+  .room-shell *::before,
+  .room-shell *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -3636,7 +3641,7 @@ button {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 500px) {
   .room-shell--phone {
     width: min(calc(100vw - 8px), 100%);
   }

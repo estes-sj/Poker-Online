@@ -9,6 +9,7 @@ import {
 } from "../lib/browser-session";
 import type { GuestMode } from "../lib/guest-policy";
 import { buildBrowserHttpUrl, getBrowserGameHttpBaseUrl } from "../lib/public-service-urls";
+import { submitForm } from "../lib/submit-form";
 import { AccountCard } from "./account-card";
 
 interface ControlDeskProps {
@@ -240,7 +241,7 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
                             : roomCreationNotice ?? "Sign in to open a table."}
                     </p>
                 ) : (
-                    <form className="form" action={handleCreateRoom}>
+                    <form className="form" onSubmit={submitForm(handleCreateRoom)}>
                         <div className="form-grid form-grid--3">
                             <Field className="form-grid__span-2" htmlFor="room-name" label="Table name">
                                 <input className="control-input" id="room-name" type="text" name="roomName" placeholder="Friday cash game" required />

@@ -12,7 +12,7 @@ export default async function DeviceLinkPage({
 }) {
     const { code } = await params;
     const { next } = await searchParams;
-    const nextPath = typeof next === "string" && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    const nextPath = typeof next === "string" && isSitePath(next) ? next : "/";
 
     return (
         <div className="site">
@@ -22,4 +22,10 @@ export default async function DeviceLinkPage({
             </main>
         </div>
     );
+}
+
+/** Browsers also read "/\\evil.test" and "/<tab>/evil.test" as another site, so resolve the path the way they do. */
+function isSitePath(path: string): boolean {
+    const site = "http://site.invalid";
+    return path.startsWith("/") && URL.canParse(path, site) && new URL(path, site).origin === site;
 }

@@ -74,6 +74,7 @@ export interface TableMediaState {
 
 export function useTableMedia({ slug, session, canConnect, displayName }: TableMediaOptions): TableMediaState {
     const roomRef = useRef<LiveKitRoom | null>(null);
+    const connectingRef = useRef<Promise<LiveKitRoom | null> | null>(null);
     const liveKitModuleRef = useRef<LiveKitModule | null>(null);
     const [participants, setParticipants] = useState<MediaParticipantState[]>([]);
     const [mediaStatus, setMediaStatus] = useState<"idle" | "connecting" | "connected">("idle");
@@ -132,11 +133,43 @@ export function useTableMedia({ slug, session, canConnect, displayName }: TableM
             return;
         }
 
+        // Mic and camera pressed together share one connection. A second one with the same identity would kick out the first.
+        connectingRef.current ??= openRoom(activeSession).finally(() => {
+            connectingRef.current = null;
+        });
+        const activeRoom = await connectingRef.current;
+
+        if (!enableDevice || !activeRoom) {
+            return;
+        }
+
+        // A failed device (e.g. permission denied) leaves the table connected so the other device still works.
+        try {
+            if (enableDevice === "microphone") {
+                await activeRoom.localParticipant.setMicrophoneEnabled(true);
+            } else {
+                await activeRoom.localParticipant.setCameraEnabled(true);
+            }
+        } catch (error) {
+            setMediaError(error instanceof Error ? error.message : `Unable to turn on the ${enableDevice === "microphone" ? "microphone" : "camera"}.`);
+        }
+    }
+
+    /** Resolves to null when connecting failed or was cancelled by leaving. */
+    async function openRoom(activeSession: NonNullable<TableMediaOptions["session"]>): Promise<LiveKitRoom | null> {
+        if (roomRef.current) {
+            return roomRef.current;
+        }
+
         setMediaStatus("connecting");
         setMediaError(null);
+        let nextRoom: LiveKitRoom | null = null;
 
         try {
             const liveKitModule = await loadLiveKitModule(liveKitModuleRef);
+            const room = nextRoom = new liveKitModule.Room();
+            // Set before connecting, so leaving the table meanwhile also cancels this connection.
+            roomRef.current = room;
             const apiBaseUrl = getBrowserApiBaseUrl();
             const tokenResponse = await fetch(buildBrowserHttpUrl(apiBaseUrl, "/v1/media/token"), {
                 method: "POST",
@@ -160,56 +193,52 @@ export function useTableMedia({ slug, session, canConnect, displayName }: TableM
                 throw new Error(tokenPayload.error ?? "Unable to connect media for this room.");
             }
 
-            const nextRoom = new liveKitModule.Room();
-            nextRoom.on(liveKitModule.RoomEvent.SignalConnected, () => {
-                applyTurnTlsOverride(nextRoom as InternalLiveKitRoom, tokenPayload.turnTls);
+            if (roomRef.current !== room) {
+                return null;
+            }
+
+            room.on(liveKitModule.RoomEvent.SignalConnected, () => {
+                applyTurnTlsOverride(room as InternalLiveKitRoom, tokenPayload.turnTls);
             });
             const syncParticipants = () => {
-                setParticipants(buildParticipantState(nextRoom));
+                setParticipants(buildParticipantState(room));
             };
 
-            nextRoom.on(liveKitModule.RoomEvent.ParticipantConnected, syncParticipants);
-            nextRoom.on(liveKitModule.RoomEvent.ParticipantDisconnected, syncParticipants);
-            nextRoom.on(liveKitModule.RoomEvent.TrackSubscribed, syncParticipants);
-            nextRoom.on(liveKitModule.RoomEvent.TrackUnsubscribed, syncParticipants);
-            nextRoom.on(liveKitModule.RoomEvent.LocalTrackPublished, syncParticipants);
-            nextRoom.on(liveKitModule.RoomEvent.LocalTrackUnpublished, syncParticipants);
-            nextRoom.on(liveKitModule.RoomEvent.ActiveSpeakersChanged, syncParticipants);
-            nextRoom.on(liveKitModule.RoomEvent.Disconnected, () => {
-                if (roomRef.current === nextRoom) {
+            room.on(liveKitModule.RoomEvent.ParticipantConnected, syncParticipants);
+            room.on(liveKitModule.RoomEvent.ParticipantDisconnected, syncParticipants);
+            room.on(liveKitModule.RoomEvent.TrackSubscribed, syncParticipants);
+            room.on(liveKitModule.RoomEvent.TrackUnsubscribed, syncParticipants);
+            room.on(liveKitModule.RoomEvent.LocalTrackPublished, syncParticipants);
+            room.on(liveKitModule.RoomEvent.LocalTrackUnpublished, syncParticipants);
+            room.on(liveKitModule.RoomEvent.TrackMuted, syncParticipants);
+            room.on(liveKitModule.RoomEvent.TrackUnmuted, syncParticipants);
+            room.on(liveKitModule.RoomEvent.ActiveSpeakersChanged, syncParticipants);
+            await room.connect(tokenPayload.wsUrl, tokenPayload.token);
+
+            if (roomRef.current !== room) {
+                room.disconnect();
+                return null;
+            }
+
+            room.on(liveKitModule.RoomEvent.Disconnected, () => {
+                if (roomRef.current === room) {
                     roomRef.current = null;
                     setParticipants([]);
                     setMediaStatus("idle");
                 }
             });
 
-            await nextRoom.connect(tokenPayload.wsUrl, tokenPayload.token);
-            roomRef.current = nextRoom;
             syncParticipants();
             setMediaStatus("connected");
+            return room;
         } catch (error) {
-            disconnectRoom(roomRef, setParticipants, setMediaStatus);
-            setMediaError(formatMediaError(error));
-            return;
-        }
-
-        if (!enableDevice || !roomRef.current) {
-            return;
-        }
-
-        // A failed device (e.g. permission denied) leaves the table connected so the other device still works.
-        const activeRoom = roomRef.current;
-
-        try {
-            if (enableDevice === "microphone") {
-                await activeRoom.localParticipant.setMicrophoneEnabled(true);
-            } else {
-                await activeRoom.localParticipant.setCameraEnabled(true);
+            // Leaving the table cancels the connection on purpose, which is not an error to show.
+            if (roomRef.current === nextRoom) {
+                disconnectRoom(roomRef, setParticipants, setMediaStatus);
+                setMediaError(formatMediaError(error));
             }
 
-            setParticipants(buildParticipantState(activeRoom));
-        } catch (error) {
-            setMediaError(error instanceof Error ? error.message : `Unable to turn on the ${enableDevice === "microphone" ? "microphone" : "camera"}.`);
+            return null;
         }
     }
 
@@ -231,7 +260,7 @@ export function useTableMedia({ slug, session, canConnect, displayName }: TableM
         setMediaError(null);
 
         try {
-            await activeRoom.localParticipant.setMicrophoneEnabled(!microphoneEnabled);
+            await activeRoom.localParticipant.setMicrophoneEnabled(!activeRoom.localParticipant.isMicrophoneEnabled);
             setParticipants(buildParticipantState(activeRoom));
         } catch (error) {
             setMediaError(error instanceof Error ? error.message : "Unable to update microphone state.");
@@ -256,7 +285,7 @@ export function useTableMedia({ slug, session, canConnect, displayName }: TableM
         setMediaError(null);
 
         try {
-            await activeRoom.localParticipant.setCameraEnabled(!cameraEnabled);
+            await activeRoom.localParticipant.setCameraEnabled(!activeRoom.localParticipant.isCameraEnabled);
             setParticipants(buildParticipantState(activeRoom));
         } catch (error) {
             setMediaError(error instanceof Error ? error.message : "Unable to update camera state.");

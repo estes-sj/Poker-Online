@@ -575,19 +575,6 @@ export function parseProbabilityInput(value: string, label: string): number {
     return Math.round(normalized * 1000) / 1000;
 }
 
-export function formatChatTimestamp(value: string): string {
-    const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) {
-        return "Now";
-    }
-
-    return new Intl.DateTimeFormat("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-    }).format(date);
-}
-
 export function formatArchivePreviewTimestamp(value: string): string {
     const date = new Date(value);
 

@@ -808,7 +808,7 @@
   height: 0.18rem;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 500px) {
   /* Phone/tablet seat architecture: mirror desktop pod geometry at a compact scale. */
   .room-shell--phone .table-seat--focusable {
     width: clamp(96px, 13.5vw, 124px);
@@ -1224,7 +1224,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 500px) {
   .room-shell--phone .room-toolbar.room-toolbar--compact {
     display: none;
   }
@@ -1335,7 +1335,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 500px) {
   .room-shell--phone .table-felt > .table-status-rack {
     left: auto !important;
     right: 8px !important;

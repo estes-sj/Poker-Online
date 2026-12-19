@@ -12,6 +12,7 @@ import {
 import { createGuestSession, rotateRecoveryCode, signInWithCode, upgradeGuestAccount } from "../lib/guest-auth";
 import type { GuestMode } from "../lib/guest-policy";
 import { buildBrowserHttpUrl, getBrowserApiBaseUrl } from "../lib/public-service-urls";
+import { submitForm } from "../lib/submit-form";
 import { DeviceLinkDialog } from "./device-link-dialog";
 
 type AuthMode = "sign-in" | "register" | "guest" | "code";
@@ -108,7 +109,7 @@ export function AccountCard({ session, onSessionChange, canManageRooms, guestMod
                 {isGuest && isUpgradeOpen ? (
                     <form
                         className="form"
-                        action={(formData) => run(async () => {
+                        onSubmit={submitForm((formData) => run(async () => {
                             const nextSession = await upgradeGuestAccount(session.token, {
                                 email: String(formData.get("email") ?? ""),
                                 username: String(formData.get("username") ?? "") || undefined,
@@ -116,7 +117,7 @@ export function AccountCard({ session, onSessionChange, canManageRooms, guestMod
                             });
                             setIsUpgradeOpen(false);
                             onSessionChange(nextSession);
-                        })}
+                        }))}
                     >
                         <p className="form__intro">Keep your history and sign in with email and password on any device.</p>
                         <Field htmlFor="upgrade-email" label="Email">
@@ -220,11 +221,11 @@ export function AccountCard({ session, onSessionChange, canManageRooms, guestMod
             {authMode === "guest" ? (
                 <form
                     className="form"
-                    action={(formData) => run(async () => {
+                    onSubmit={submitForm((formData) => run(async () => {
                         const result = await createGuestSession(String(formData.get("displayName") ?? ""));
                         setRecoveryCodeToShow(result.recoveryCode);
                         onSessionChange(result.session);
-                    })}
+                    }))}
                 >
                     <Field htmlFor="guest-display-name" label="Display name" hint="Shown at the table. No email or password needed.">
                         <input className="control-input" id="guest-display-name" type="text" name="displayName" autoComplete="nickname" required minLength={2} maxLength={24} />
@@ -236,10 +237,10 @@ export function AccountCard({ session, onSessionChange, canManageRooms, guestMod
             ) : null}
 
             {authMode === "sign-in" ? (
-                <form className="form" action={(formData) => run(() => postCredentials("/v1/auth/login", {
+                <form className="form" onSubmit={submitForm((formData) => run(() => postCredentials("/v1/auth/login", {
                     identifier: formData.get("identifier"),
                     password: formData.get("password"),
-                }, "Unable to sign in."))}>
+                }, "Unable to sign in.")))}>
                     <Field htmlFor="login-identifier" label="Email or username">
                         <input className="control-input" id="login-identifier" type="text" name="identifier" autoComplete="username" required />
                     </Field>
@@ -253,11 +254,11 @@ export function AccountCard({ session, onSessionChange, canManageRooms, guestMod
             ) : null}
 
             {authMode === "register" ? (
-                <form className="form" action={(formData) => run(() => postCredentials("/v1/auth/register", {
+                <form className="form" onSubmit={submitForm((formData) => run(() => postCredentials("/v1/auth/register", {
                     email: formData.get("email"),
                     username: formData.get("username"),
                     password: formData.get("password"),
-                }, "Unable to register account."))}>
+                }, "Unable to register account.")))}>
                     <Field htmlFor="register-email" label="Email">
                         <input className="control-input" id="register-email" type="email" name="email" autoComplete="email" required />
                     </Field>
@@ -274,9 +275,9 @@ export function AccountCard({ session, onSessionChange, canManageRooms, guestMod
             ) : null}
 
             {authMode === "code" ? (
-                <form className="form" action={(formData) => run(async () => {
+                <form className="form" onSubmit={submitForm((formData) => run(async () => {
                     onSessionChange(await signInWithCode(String(formData.get("code") ?? "")));
-                })}>
+                }))}>
                     <Field htmlFor="sign-in-code" label="Code" hint="6 characters from another device, or a 12-character recovery code.">
                         <input
                             className="control-input control-input--code"

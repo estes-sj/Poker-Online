@@ -567,6 +567,11 @@
   white-space: normal !important;
 }
 
+/* Held sideways, seats reach down to the action buttons. The buttons stay on top so they can always be tapped. */
+.room-shell--phone .table-command-deck__action-wrap {
+  z-index: 10;
+}
+
 /* Notes above the arena would push the table past the bottom of the screen. */
 .room-shell--phone .room-play-stack > .muted-copy {
   display: none !important;

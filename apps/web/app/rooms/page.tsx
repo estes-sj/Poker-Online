@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { LocalTime } from "../components/local-time";
 import { PageHeader, SiteHeader } from "../components/site-header";
 
 export const dynamic = "force-dynamic";
@@ -89,9 +90,8 @@ function RoomRow({ room }: { room: PublicRoomSummary }) {
                     <span>{access}</span>
                     {room.guestsAllowed && !isArchived ? <span>Guests welcome</span> : null}
                     <span>
-                        {isArchived
-                            ? `Archived ${formatTimestamp(room.archivedAt ?? room.lastActivityAt)}`
-                            : `Active ${formatTimestamp(room.lastActivityAt)}`}
+                        {isArchived ? "Archived " : "Active "}
+                        <LocalTime value={(isArchived && room.archivedAt) || room.lastActivityAt} dateStyle="medium" timeStyle="short" />
                     </span>
                 </div>
             </div>
@@ -153,17 +153,4 @@ function formatRoomStatus(status: string): string {
     }
 
     return "Waiting";
-}
-
-function formatTimestamp(value: string): string {
-    const parsed = Date.parse(value);
-
-    if (Number.isNaN(parsed)) {
-        return value;
-    }
-
-    return new Intl.DateTimeFormat("en-US", {
-        dateStyle: "medium",
-        timeStyle: "short",
-    }).format(parsed);
 }

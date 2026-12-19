@@ -364,7 +364,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 500px) {
   .room-shell--phone .table-center {
     z-index: 9;
   }

@@ -12,6 +12,8 @@ import { RecoveryCodeNotice } from "../../components/account-card";
 import { DeviceLinkDialog } from "../../components/device-link-dialog";
 import type { HouseRulesConfig } from "../../lib/house-rules-config";
 import { buildBrowserHttpUrl, buildBrowserWsUrl, getBrowserApiBaseUrl, getBrowserGameHttpBaseUrl, getBrowserGameWsBaseUrl } from "../../lib/public-service-urls";
+import { LocalTime } from "../../components/local-time";
+import { submitForm } from "../../lib/submit-form";
 import { evaluateHoldemHand, getCurrentHeroHandLabel } from "./hand-evaluator";
 import {
     areQueuedHeroActionsEqual,
@@ -23,7 +25,6 @@ import {
     formatActionSummary,
     formatArchivePreviewTimestamp,
     formatCard,
-    formatChatTimestamp,
     formatCountdown,
     formatNumber,
     formatSeatActionBubble,
@@ -108,7 +109,8 @@ import { useTableSoundEffects } from "./table-sound-effects";
 import { MediaAudioRack, ParticipantCameraSurface, useTableMedia } from "./table-media";
 import type { ArchivedHandRecord, Card, HandActionRecord, HeroActionState, LastHandResult, RevealMode, RoomPlayer, RoomSnapshot, SessionState } from "./room-types";
 
-const MOBILE_LAYOUT_MEDIA_QUERY = "(max-width: 900px)";
+// The height part covers large phones held sideways. The same query is used in the room stylesheets.
+const MOBILE_LAYOUT_MEDIA_QUERY = "(max-width: 900px), (max-height: 500px)";
 const MOBILE_LAYOUT_RECOMMENDATION_STORAGE_KEY = "river-club-mobile-layout-recommendation-dismissed";
 // Pause before a queued move fires so a run of queued checks/folds plays out visibly instead of all at once.
 const QUEUED_ACTION_DELAY_MS = 700;
@@ -262,7 +264,6 @@ interface SuggestedGestureFlightState {
     expiresAtMs: number;
 }
 
-type ChatMediaActionState = "idle" | "connecting" | "microphone" | "camera";
 
 const DEFAULT_ACTION_PAD_OFFSET: ActionPadOffset = {
     x: 0,
@@ -350,7 +351,7 @@ export function RoomClient({
         bigBlindSeat: initialSnapshot?.currentHand?.bigBlindSeat ?? null,
     }));
     const [heroChatToast, setHeroChatToast] = useState<HeroChatToast | null>(null);
-    const [chatMediaActionState, setChatMediaActionState] = useState<ChatMediaActionState>("idle");
+    const [pendingMediaDevices, setPendingMediaDevices] = useState<Array<"microphone" | "camera">>([]);
     const [runoutEquityState, setRunoutEquityState] = useState<RunoutEquityViewState>(createEmptyRunoutEquityViewState);
     const [actionPadOffset, setActionPadOffset] = useState<ActionPadOffset>(DEFAULT_ACTION_PAD_OFFSET);
     const [dimActionPadWhenIdle, setDimActionPadWhenIdle] = useState(true);
@@ -1683,9 +1684,9 @@ export function RoomClient({
                                 className="button button--secondary table-menu-drawer__button"
                                 type="button"
                                 onClick={() => void handleChatMediaToggle("microphone")}
-                                disabled={chatMediaActionState !== "idle" || Boolean(media.environmentError)}
+                                disabled={pendingMediaDevices.includes("microphone") || Boolean(media.environmentError)}
                             >
-                                {chatMediaActionState === "connecting" || chatMediaActionState === "microphone"
+                                {pendingMediaDevices.includes("microphone")
                                     ? "Connecting…"
                                     : media.isConnected && media.microphoneEnabled ? "Mute mic" : "Turn on mic"}
                             </button>
@@ -1693,9 +1694,9 @@ export function RoomClient({
                                 className="button button--secondary table-menu-drawer__button"
                                 type="button"
                                 onClick={() => void handleChatMediaToggle("camera")}
-                                disabled={chatMediaActionState !== "idle" || Boolean(media.environmentError)}
+                                disabled={pendingMediaDevices.includes("camera") || Boolean(media.environmentError)}
                             >
-                                {chatMediaActionState === "connecting" || chatMediaActionState === "camera"
+                                {pendingMediaDevices.includes("camera")
                                     ? "Connecting…"
                                     : media.isConnected && media.cameraEnabled ? "Stop camera" : "Turn on camera"}
                             </button>
@@ -2972,36 +2973,19 @@ export function RoomClient({
             return;
         }
 
-        if (!media.isConnected) {
-            setChatMediaActionState("connecting");
-
-            try {
-                await media.handleConnectMedia(kind);
-            } finally {
-                setChatMediaActionState("idle");
-            }
-
-            return;
-        }
-
-        if (kind === "microphone") {
-            setChatMediaActionState("microphone");
-
-            try {
-                await media.handleToggleMicrophone();
-            } finally {
-                setChatMediaActionState("idle");
-            }
-
-            return;
-        }
-
-        setChatMediaActionState("camera");
+        // Each button waits only for itself, so the camera can be pressed while the mic is still connecting.
+        setPendingMediaDevices((current) => [...current, kind]);
 
         try {
-            await media.handleToggleCamera();
+            if (!media.isConnected) {
+                await media.handleConnectMedia(kind);
+            } else if (kind === "microphone") {
+                await media.handleToggleMicrophone();
+            } else {
+                await media.handleToggleCamera();
+            }
         } finally {
-            setChatMediaActionState("idle");
+            setPendingMediaDevices((current) => current.filter((device) => device !== kind));
         }
     }
 
@@ -3009,8 +2993,8 @@ export function RoomClient({
         const isOverlay = variant === "overlay";
         const showComposer = !isOverlay || isChatComposerOpen;
         const canControlMediaFromChat = demoMode || canConnectMedia;
-        const isMicActionPending = chatMediaActionState === "connecting" || chatMediaActionState === "microphone";
-        const isCamActionPending = chatMediaActionState === "connecting" || chatMediaActionState === "camera";
+        const isMicActionPending = pendingMediaDevices.includes("microphone");
+        const isCamActionPending = pendingMediaDevices.includes("camera");
 
         return (
             <section className={[
@@ -3061,7 +3045,7 @@ export function RoomClient({
                             ].filter(Boolean).join(" ")}
                             type="button"
                             onClick={() => void handleChatMediaToggle("microphone")}
-                            disabled={!canControlMediaFromChat || chatMediaActionState !== "idle"}
+                            disabled={!canControlMediaFromChat || isMicActionPending}
                             title={media.isConnected
                                 ? media.microphoneEnabled
                                     ? "Mute microphone"
@@ -3079,7 +3063,7 @@ export function RoomClient({
                             ].filter(Boolean).join(" ")}
                             type="button"
                             onClick={() => void handleChatMediaToggle("camera")}
-                            disabled={!canControlMediaFromChat || chatMediaActionState !== "idle"}
+                            disabled={!canControlMediaFromChat || isCamActionPending}
                             title={media.isConnected
                                 ? media.cameraEnabled
                                     ? "Stop camera"
@@ -3118,7 +3102,7 @@ export function RoomClient({
                         <article key={message.id} className="table-chat-panel__message">
                             <strong className="table-chat-panel__author">{message.displayName}</strong>
                             <p className="table-chat-panel__message-copy">{message.content}</p>
-                            <span className="table-chat-panel__timestamp">{formatChatTimestamp(message.createdAt)}</span>
+                            <span className="table-chat-panel__timestamp"><LocalTime value={message.createdAt} hour="numeric" minute="2-digit" /></span>
                         </article>
                     )) : <p className="muted-copy">Chat is quiet.</p>}
                 </div>
@@ -3305,10 +3289,11 @@ export function RoomClient({
                 body: JSON.stringify(body),
             });
 
-            const payload = (await response.json()) as T & { error?: string };
+            // While the game service restarts, the web proxy answers with plain text instead of JSON.
+            const payload = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
 
-            if (!response.ok) {
-                throw new Error(payload.error ?? options.fallbackError);
+            if (!response.ok || !payload) {
+                throw new Error(payload?.error ?? options.fallbackError);
             }
 
             // Every room write is also broadcast over the socket, and that broadcast can already carry a
@@ -3334,6 +3319,11 @@ export function RoomClient({
             applySnapshot: true,
             fallbackError: "Unable to update the room.",
         });
+    }
+
+    /** For controls that only need to know whether it worked: submitJson already shows the error. */
+    async function trySubmitRoomMutation(path: string, body: Record<string, unknown>): Promise<boolean> {
+        return submitRoomMutation(path, body).then(() => true, () => false);
     }
 
     function openAuthDialog(nextAction: PendingAuthAction) {
@@ -3620,7 +3610,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/ready`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/ready`, {
             accountId,
             isReady: !heroPlayer.isReady,
         });
@@ -3631,7 +3621,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/sit-out`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/sit-out`, {
             accountId,
             isSittingOut: !heroPlayer.isSittingOut,
         });
@@ -3642,7 +3632,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/leave-seat`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/leave-seat`, {
             accountId,
         });
     }
@@ -3652,7 +3642,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/start`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/start`, {
             accountId,
         });
     }
@@ -3709,7 +3699,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/run-it-twice`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/run-it-twice`, {
             accountId,
             willing,
         });
@@ -3727,11 +3717,15 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/chat`, {
+        const wasSent = await trySubmitRoomMutation(`/v1/rooms/${slug}/chat`, {
             accountId,
-            displayName: displayName.trim() || heroPlayer?.displayName || getSessionDisplayName(session) || undefined,
             content,
         });
+
+        if (!wasSent) {
+            return;
+        }
+
         setHeroChatToast({
             id: `${accountId}:${Date.now()}`,
             content,
@@ -3780,11 +3774,16 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/react`, {
+        const wasSent = await trySubmitRoomMutation(`/v1/rooms/${slug}/react`, {
             accountId,
             emoji,
             targetAccountId,
         });
+
+        if (!wasSent) {
+            return;
+        }
+
         setIsReactionMenuOpen(false);
     }
 
@@ -3799,10 +3798,15 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/gesture`, {
+        const wasSent = await trySubmitRoomMutation(`/v1/rooms/${slug}/gesture`, {
             accountId,
             emoji: nextEmoji ?? undefined,
         });
+
+        if (!wasSent) {
+            return;
+        }
+
         setGestureInput(nextEmoji ?? "");
         setIsReactionMenuOpen(false);
     }
@@ -3953,7 +3957,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/rebuy`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/rebuy`, {
             accountId,
             amount,
         });
@@ -4077,7 +4081,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/admin/pause`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/admin/pause`, {
             accountId,
             isPaused: snapshot.status !== "paused",
         });
@@ -4088,7 +4092,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/admin/wash-hand`, { accountId }).catch(() => undefined);
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/admin/wash-hand`, { accountId });
     }
 
     async function handleStopTable() {
@@ -4104,9 +4108,14 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/admin/stop`, {
+        const wasSent = await trySubmitRoomMutation(`/v1/rooms/${slug}/admin/stop`, {
             accountId,
         });
+
+        if (!wasSent) {
+            return;
+        }
+
 
         setIsStopTableConfirmOpen(false);
     }
@@ -4139,7 +4148,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/admin/archive`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/admin/archive`, {
             accountId,
         });
     }
@@ -4200,7 +4209,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/admin/remove-player`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/admin/remove-player`, {
             accountId,
             targetAccountId,
         });
@@ -4212,7 +4221,7 @@ export function RoomClient({
             return;
         }
 
-        await submitRoomMutation(`/v1/rooms/${slug}/reveal-cards`, {
+        await trySubmitRoomMutation(`/v1/rooms/${slug}/reveal-cards`, {
             accountId,
             revealMode,
         });
@@ -4539,7 +4548,7 @@ export function RoomClient({
                                         <strong>Play as guest</strong>
                                         <p>No email or password. You can move to another device with a code later.</p>
                                     </div>
-                                    <form className="control-form" action={handleGuestInRoom}>
+                                    <form className="control-form" onSubmit={submitForm(handleGuestInRoom)}>
                                         <input className="control-input" type="text" name="displayName" placeholder="display name" autoComplete="nickname" required minLength={2} maxLength={24} />
                                         <button className="button button--primary" type="submit" disabled={isCreatingGuestInRoom || isCompletingAuthAction}>
                                             {isCreatingGuestInRoom ? "Starting..." : isCompletingAuthAction ? "Finishing..." : "Continue as guest"}
@@ -4553,7 +4562,7 @@ export function RoomClient({
                                         <strong>New account</strong>
                                         <p>Create an account to save your stats and jump into this table.</p>
                                     </div>
-                                    <form className="control-form" action={handleRegisterInRoom}>
+                                    <form className="control-form" onSubmit={submitForm(handleRegisterInRoom)}>
                                         <input className="control-input" type="email" name="email" placeholder="email" required />
                                         <input className="control-input" type="text" name="username" placeholder="username" required />
                                         <input className="control-input" type="password" name="password" placeholder="password" required minLength={8} />
@@ -4569,7 +4578,7 @@ export function RoomClient({
                                         <strong>Sign in</strong>
                                         <p>Use your existing account and the room will keep going from there.</p>
                                     </div>
-                                    <form className="control-form" action={handleLoginInRoom}>
+                                    <form className="control-form" onSubmit={submitForm(handleLoginInRoom)}>
                                         <input className="control-input" type="text" name="identifier" placeholder="email or username" required />
                                         <input className="control-input" type="password" name="password" placeholder="password" required />
                                         <button className="button button--secondary" type="submit" disabled={isLoggingInRoom || isCompletingAuthAction}>
@@ -4674,13 +4683,13 @@ export function RoomClient({
                                             className={[
                                                 "table-chat-mobile-dock__button",
                                                 "table-chat-mobile-dock__button--mic",
-                                                chatMediaActionState === "connecting" || chatMediaActionState === "microphone" ? "table-chat-mobile-dock__button--loading" : "",
+                                                pendingMediaDevices.includes("microphone") ? "table-chat-mobile-dock__button--loading" : "",
                                                 media.isConnected && media.microphoneEnabled ? "table-chat-mobile-dock__button--active" : "",
                                             ].filter(Boolean).join(" ")}
                                             type="button"
                                             onClick={() => void handleChatMediaToggle("microphone")}
-                                            disabled={!(demoMode || canConnectMedia) || chatMediaActionState !== "idle"}
-                                            aria-busy={chatMediaActionState === "connecting" || chatMediaActionState === "microphone"}
+                                            disabled={!(demoMode || canConnectMedia) || pendingMediaDevices.includes("microphone")}
+                                            aria-busy={pendingMediaDevices.includes("microphone")}
                                         >
                                             Mic
                                         </button>
@@ -4688,13 +4697,13 @@ export function RoomClient({
                                             className={[
                                                 "table-chat-mobile-dock__button",
                                                 "table-chat-mobile-dock__button--cam",
-                                                chatMediaActionState === "connecting" || chatMediaActionState === "camera" ? "table-chat-mobile-dock__button--loading" : "",
+                                                pendingMediaDevices.includes("camera") ? "table-chat-mobile-dock__button--loading" : "",
                                                 media.isConnected && media.cameraEnabled ? "table-chat-mobile-dock__button--active" : "",
                                             ].filter(Boolean).join(" ")}
                                             type="button"
                                             onClick={() => void handleChatMediaToggle("camera")}
-                                            disabled={!(demoMode || canConnectMedia) || chatMediaActionState !== "idle"}
-                                            aria-busy={chatMediaActionState === "connecting" || chatMediaActionState === "camera"}
+                                            disabled={!(demoMode || canConnectMedia) || pendingMediaDevices.includes("camera")}
+                                            aria-busy={pendingMediaDevices.includes("camera")}
                                         >
                                             Cam
                                         </button>
@@ -5254,7 +5263,7 @@ export function RoomClient({
                                         <strong>Play as guest</strong>
                                         <p>No email or password. You can move to another device with a code later.</p>
                                     </div>
-                                    <form className="control-form" action={handleGuestInRoom}>
+                                    <form className="control-form" onSubmit={submitForm(handleGuestInRoom)}>
                                         <input className="control-input" type="text" name="displayName" placeholder="display name" autoComplete="nickname" required minLength={2} maxLength={24} />
                                         <button className="button button--primary" type="submit" disabled={isCreatingGuestInRoom || isCompletingAuthAction}>
                                             {isCreatingGuestInRoom ? "Starting..." : isCompletingAuthAction ? "Finishing..." : "Continue as guest"}
@@ -5268,7 +5277,7 @@ export function RoomClient({
                                     <strong>New account</strong>
                                     <p>Create an account to save your stats and jump into this table.</p>
                                 </div>
-                                <form className="control-form" action={handleRegisterInRoom}>
+                                <form className="control-form" onSubmit={submitForm(handleRegisterInRoom)}>
                                     <input className="control-input" type="email" name="email" placeholder="email" required />
                                     <input className="control-input" type="text" name="username" placeholder="username" required />
                                     <input className="control-input" type="password" name="password" placeholder="password" required minLength={8} />
@@ -5284,7 +5293,7 @@ export function RoomClient({
                                     <strong>Sign in</strong>
                                     <p>Use your existing account and the room will keep going from there.</p>
                                 </div>
-                                <form className="control-form" action={handleLoginInRoom}>
+                                <form className="control-form" onSubmit={submitForm(handleLoginInRoom)}>
                                     <input className="control-input" type="text" name="identifier" placeholder="email or username" required />
                                     <input className="control-input" type="password" name="password" placeholder="password" required />
                                     <button className="button button--secondary" type="submit" disabled={isLoggingInRoom || isCompletingAuthAction}>
