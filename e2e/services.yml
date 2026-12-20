@@ -1,0 +1,34 @@
+# Throwaway Postgres and LiveKit for `pnpm test` and `pnpm test:e2e`, on ports the real stack does not use.
+name: pokertest
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  livekit:
+    image: livekit/livekit-server:v1.10.1
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        keys:
+          devkey: devsecretdevsecretdevsecretdevse
+        rtc:
+          tcp_port: 17891
+          udp_port: 17892
+          node_ip: 127.0.0.1
+          use_external_ip: false
+    ports:
+      - "127.0.0.1:17890:7880"
+      - "127.0.0.1:17891:17891"
+      - "127.0.0.1:17892:17892/udp"

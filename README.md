@@ -123,6 +123,21 @@ pnpm db:generate
 pnpm db:push
 ```
 
+### Tests
+
+The API, game and browser tests need Docker for a throwaway Postgres and LiveKit. These use their own ports and never touch the database of a running stack.
+
+```sh
+pnpm test:services                                  # start Postgres and LiveKit
+pnpm test                                           # unit, API and game tests
+pnpm exec playwright install chromium webkit        # once
+pnpm test:e2e                                       # browser tests on desktop Chrome, Android Chrome and iPhone Safari
+pnpm test:e2e --project android-chrome table.spec   # one device, one file
+docker compose -f e2e/services.yml down             # stop Postgres and LiveKit
+```
+
+`pnpm test:e2e` builds and starts the app itself and reuses it if it is already running, so stop it after changing code. GitHub Actions runs everything on each push to `master` and on pull requests. For long games with ten players, see [scripts/dev-table](scripts/dev-table/README.md).
+
 The services are organized as follows:
 
 | Path | Role |

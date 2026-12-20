@@ -11,7 +11,7 @@
 //     [--browsers N]     the first N players play through real Chromium pages on --web (default
 //                        http://localhost:3100); 60% phone, 40% desktop. Needs playwright-core in
 //                        PLAYWRIGHT_DIR (default ~/.cache/poker-shot) and CHROMIUM_PATH.
-//     [--media]          browser players on phones also turn on fake cam and mic
+//     [--media]          browser players also turn on fake cam and mic
 //     [--crash]          every --break-every (4) hands break the game at a chosen point (preflop, flop, turn, river, run it
 //                        twice vote, all-in runout, between hands) by one of: SIGKILL and restart, SIGKILL
 //                        and stay down 40s, SIGTERM and restart, Postgres paused 3-15s, host washes the hand.
@@ -580,7 +580,7 @@ function sample(command) {
 
 function recordMetrics(handCount) {
   const window = latencies.splice(0);
-  const stateBytes = sample(`docker exec ${PG_CONTAINER} psql -U postgres -d poker -tAc "select pg_column_size(\\"runtimeState\\") from \\"Room\\" where slug='${slug}'"`);
+  const stateBytes = sample(`docker exec ${PG_CONTAINER} psql -U postgres -d ${option("db", "poker")} -tAc "select pg_column_size(\\"runtimeState\\") from \\"Room\\" where slug='${slug}'"`);
   const pid = GAME_PID_CMD ? sample(GAME_PID_CMD) : "";
   const rss = pid ? sample(`ps -o rss= -p ${pid}`) : "";
   appendFileSync(`${OUT}/metrics.csv`, [handCount, Math.round((Date.now() - startedAt) / 1000), counters.actions, percentile(window, 0.5), percentile(window, 0.95), stateBytes, rss, counters.wsBytes].join(",") + "\n");
@@ -634,11 +634,13 @@ async function openBrowser(player, browser) {
   });
   await page.goto(`${WEB}/rooms/${slug}`, { waitUntil: "domcontentloaded" });
   player.browser = { page, phone };
-  if (flag("media") && phone) {
-    await page.waitForSelector(".table-chat-mobile-dock__button--cam", { timeout: 30_000 }).then(async () => {
-      await page.click(".table-chat-mobile-dock__button--cam");
+  if (flag("media")) {
+    const cam = phone ? ".table-chat-mobile-dock__button--cam" : ".table-chat-panel__action-button:text-is('Cam')";
+    const mic = phone ? ".table-chat-mobile-dock__button--mic" : ".table-chat-panel__action-button:text-is('Mic')";
+    await page.waitForSelector(cam, { timeout: 30_000 }).then(async () => {
+      await page.click(cam);
       await page.waitForTimeout(1_500);
-      await page.click(".table-chat-mobile-dock__button--mic");
+      await page.click(mic);
     }).catch((error) => browserIssue("media_toggle", `${player.name}: ${error.message}`));
   }
   void driveBrowser(player);
@@ -697,9 +699,10 @@ async function recordBrowserMetrics(handCount) {
       heap: performance.memory?.usedJSHeapSize ?? 0,
       nodes: document.getElementsByTagName("*").length,
       audio: document.getElementsByTagName("audio").length,
+      playingVideos: [...document.getElementsByTagName("video")].filter((video) => video.readyState >= 2 && !video.paused).length,
     })).catch(() => null);
     if (metrics) {
-      appendFileSync(`${OUT}/browser-metrics.csv`, [handCount, player.name, player.browser.phone ? "phone" : "desktop", metrics.heap, metrics.nodes, metrics.audio].join(",") + "\n");
+      appendFileSync(`${OUT}/browser-metrics.csv`, [handCount, player.name, player.browser.phone ? "phone" : "desktop", metrics.heap, metrics.nodes, metrics.audio, metrics.playingVideos].join(",") + "\n");
     }
     if (handCount % 30 === 0 && (player.index === 0 || player.index === 1 || player.index === 3)) {
       await player.browser.page.screenshot({ path: `${OUT}/hand-${handCount}-${player.name}.png` }).catch(() => undefined);
@@ -714,13 +717,14 @@ if (BROWSERS > 0) {
     executablePath: process.env.CHROMIUM_PATH,
     args: ["--enable-precise-memory-info", ...(flag("media") ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] : [])],
   });
-  writeFileSync(`${OUT}/browser-metrics.csv`, "hand,player,device,heap_bytes,dom_nodes,audio_elements\n");
+  writeFileSync(`${OUT}/browser-metrics.csv`, "hand,player,device,heap_bytes,dom_nodes,audio_elements,playing_videos\n");
   for (const player of players.slice(0, BROWSERS)) {
     await openBrowser(player, browser);
   }
 }
 
 // ---- run ---------------------------------------------------------------------------------
+lastProgressAt = Date.now(); // opening browsers can take longer than a stall
 players.forEach(connect);
 void housekeeping();
 void chaos();
@@ -754,7 +758,7 @@ try {
   const sql = `select count(*), count(distinct h."handNumber"), coalesce(max(h."handNumber"), 0),
     count(*) filter (where (h.record->>'totalPot')::int <> (select coalesce(sum((w->>'amountWon')::int), 0) from jsonb_array_elements(h.record->'winners') w))
     from "RoomHandHistory" h join "Room" r on r.id = h."roomId" where r.slug = '${slug}'`;
-  const [rows, distinct, maxHand, badPots] = execFileSync("docker", ["exec", PG_CONTAINER, "psql", "-U", "postgres", "-d", "poker", "-tAc", sql], { encoding: "utf8" }).trim().split("|").map(Number);
+  const [rows, distinct, maxHand, badPots] = execFileSync("docker", ["exec", PG_CONTAINER, "psql", "-U", "postgres", "-d", option("db", "poker"), "-tAc", sql], { encoding: "utf8" }).trim().split("|").map(Number);
   ledger = { completed, rows, distinct, maxHand, badPots };
   // Washed hands pay nobody and leave no history row.
   if (rows !== completed - counters.washes || distinct !== rows || maxHand > completed || badPots > 0) {

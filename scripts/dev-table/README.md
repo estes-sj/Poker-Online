@@ -60,6 +60,7 @@ Every 10 hands it writes action latency, room state size and game memory to `met
 ```sh
 node scripts/dev-table/soak.mjs --hands 150 --seed 1 --out /tmp/soak
 # Chaos options: --flaky-ws, --double-submit, --burst, and --restart --restart-cmd "<restart the game service>"
+# --pg <container> and --db <database> point the history check at another Postgres (default pokerdev-postgres-1 and poker)
 # Real browsers: --browsers 10 [--media] --web http://localhost:3100 (needs CHROMIUM_PATH and playwright-core, as for shoot.mjs)
 ```
 
@@ -69,7 +70,8 @@ It exits non-zero if anything was flagged. Each problem is written to `violation
 
 | When | What | Time |
 |------|------|------|
-| Every commit | `pnpm typecheck && pnpm test` (domain rules + 10-seat fuzz) | 1-2 min |
+| Every commit | `pnpm typecheck && pnpm test` (rules, 10-seat fuzz, API, table races) | 1-2 min |
+| Every push | `pnpm test:e2e` in GitHub Actions (desktop Chrome, Android Chrome, iPhone Safari) | ~10 min |
 | Before every deploy | `scripts/dev-table/gate.sh` | ~2.5 h |
 | Before UI or WebSocket changes | `soak.mjs --hands 60 --browsers 10 --media`, then `shoot.mjs` at 393x852 and 375x667 on a full seed | ~30 min |
 | Before big releases | Real-people session, checklist below | ~45 min |

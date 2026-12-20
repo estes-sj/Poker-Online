@@ -1,0 +1,7 @@
+{
+  "visible": true,
+  "title": "House Rules",
+  "lastUpdated": "January 2026",
+  "overview": ["Rules used by the browser tests."],
+  "sections": [{ "icon": "♠", "title": "Test rule", "paragraphs": ["Act in turn."] }]
+}
