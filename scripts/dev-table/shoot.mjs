@@ -23,7 +23,6 @@ const context = await browser.newContext({
 });
 await context.addInitScript((session) => {
   window.localStorage.setItem("river-club-session", JSON.stringify(session));
-  window.sessionStorage.setItem("river-club-mobile-layout-recommendation-dismissed", "1");
   // Hide the Next.js dev-mode badge so screenshots look like production.
   document.addEventListener("DOMContentLoaded", () => {
     const style = document.createElement("style");

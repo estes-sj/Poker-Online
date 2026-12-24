@@ -81,12 +81,59 @@ test("only the site admin can manage rooms", async ({ openAs, expectedErrors }) 
   await expect(game(`/rooms/${slug}`)).rejects.toThrow(/404/);
 });
 
+test("site settings save when picked, and go back when saving fails", async ({ openAs, expectedErrors }) => {
+  expectedErrors.push(/500/);
+  const page = await openAs(await siteAdmin(), "/admin/rooms");
+  let fails = false;
+  // Answered here, because the real setting would change every other test's site.
+  await page.route("**/v1/admin/settings", (route) => (route.request().method() === "GET"
+    ? route.fulfill({ json: { guestMode: "all" } })
+    : fails ? route.fulfill({ status: 500, json: { error: "Not saved." } }) : route.fulfill({ json: route.request().postDataJSON() })));
+  await page.goto("/admin/settings");
+  await page.getByText("Off", { exact: true }).click();
+  await expect(page.getByText("Saved. New joins use this right away.")).toBeVisible();
+  fails = true;
+  await page.getByText("Every table", { exact: true }).click();
+  await expect(page.getByText("Not saved.")).toBeVisible();
+  await expect(page.locator("input[value=off]")).toBeChecked();
+});
+
+test("the home page leads back to your running table", async ({ openAs }) => {
+  const players = [await register(), await register()];
+  const slug = await createRoom(players[0]!);
+  await seatPlayers(slug, players);
+  await game(`/rooms/${slug}/start`, players[0]!.token, {});
+  const page = await openAs(players[1]!, "/");
+  const live = page.getByRole("region", { name: "Live table" });
+  await expect(live.getByText(/You have [\d,]+ chips/)).toBeVisible();
+  await live.getByRole("link", { name: "Back to table" }).click();
+  await expect(page).toHaveURL(new RegExp(`/rooms/${slug}$`));
+});
+
+test("a visitor types a name on the home page and joins the live table", async ({ openAs }) => {
+  const players = [await register(), await register()];
+  const slug = await createRoom(players[0]!);
+  await seatPlayers(slug, players);
+  await game(`/rooms/${slug}/start`, players[0]!.token, {});
+  const page = await openAs(null, "/");
+  const live = page.getByRole("region", { name: "Live table" });
+  await live.getByLabel("Your name").fill("Quick Quinn");
+  await live.getByRole("button", { name: "Play as guest" }).click();
+  await expect(live.getByText("Save your recovery code")).toBeVisible();
+  await live.getByRole("button", { name: "I saved it" }).click();
+  await expect(page.locator(".table-center")).toBeVisible();
+});
+
 test("the admin creates a club that everyone can see", async ({ openAs }) => {
   const name = `Club ${uniqueName("")}`;
   const page = await openAs(await siteAdmin(), "/admin/clubs");
   await page.getByLabel(/club name/i).first().fill(name);
   await page.getByRole("button", { name: /create club/i }).click();
   await expect(page.getByText(name).first()).toBeVisible();
+  await expect(page.getByText("Add someone")).toBeVisible();
+  await page.getByRole("tab", { name: "Games" }).click();
+  await expect(page.getByText("Recorded games", { exact: true }).last()).toBeVisible();
+  await expect(page.getByText("Add someone")).toBeHidden();
 
   const visitor = await openAs(null, "/clubs");
   await visitor.getByRole("link", { name }).first().click();

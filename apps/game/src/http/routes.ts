@@ -66,6 +66,20 @@ export async function registerRoutes(app: FastifyInstance, registry: RoomRegistr
     }
   });
 
+  app.get("/v1/me/rooms", async (request, reply) => {
+    try {
+      const account = await registry.authenticate(getBearerToken(request.headers.authorization));
+
+      if (!account) {
+        return reply.code(401).send({ error: "Your session has expired. Sign in again to continue." });
+      }
+
+      return reply.send(await registry.listMyRooms(account.id));
+    } catch (error) {
+      return reply.code(500).send({ error: getErrorMessage(error) });
+    }
+  });
+
   app.post("/v1/rooms", async (request, reply) => {
     const body = request.body as Record<string, unknown>;
 

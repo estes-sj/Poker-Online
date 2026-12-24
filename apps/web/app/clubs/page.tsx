@@ -1,12 +1,16 @@
 import Link from "next/link";
 
 import { PageHeader, SiteHeader } from "../components/site-header";
-import { fetchClubs } from "../lib/clubs";
+import { fetchClub, fetchClubs, formatProfit, profitClass } from "../lib/clubs";
 
 export const dynamic = "force-dynamic";
 
 export default async function ClubsPage() {
-    const clubs = await fetchClubs();
+    // shortcut: loads every club in full for its top three. Add them to the list reply if clubs ever number in the dozens.
+    const clubs = await Promise.all((await fetchClubs()).map(async (club) => ({
+        ...club,
+        topThree: (await fetchClub(club.slug))?.leaderboard.slice(0, 3) ?? [],
+    })));
 
     return (
         <div className="site">
@@ -28,9 +32,18 @@ export default async function ClubsPage() {
                                         </div>
                                         <div className="row-list__meta">
                                             <span>Run by {club.ownerUsername}</span>
-                                            <span>Since {formatTimestamp(club.createdAt)}</span>
                                             <span>Updated {formatTimestamp(club.updatedAt)}</span>
                                         </div>
+                                        {club.topThree.length ? (
+                                            <ol className="top-three" aria-label="Top players">
+                                                {club.topThree.map((entry, index) => (
+                                                    <li key={entry.entryKey}>
+                                                        <b>{index + 1}</b> {entry.displayName ?? entry.username}{" "}
+                                                        <span className={profitClass(entry.totalProfit)}>{formatProfit(entry.totalProfit)}</span>
+                                                    </li>
+                                                ))}
+                                            </ol>
+                                        ) : null}
                                     </div>
                                     <dl className="row-list__stats">
                                         <div>

@@ -106,6 +106,9 @@ interface AdminClubManagerProps {
     };
 }
 
+const CLUB_TABS = ["People", "Leaderboard", "Games"] as const;
+type ClubTab = (typeof CLUB_TABS)[number];
+
 export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) {
     const [session, setSession] = useState<BrowserSessionState | null>(null);
     const [clubs, setClubs] = useState<ManagedClubSummary[]>([]);
@@ -120,6 +123,7 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
     const [gameDrafts, setGameDrafts] = useState<Record<string, GameDraft>>({});
     const [newGameDraft, setNewGameDraft] = useState<GameDraft | null>(null);
     const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+    const [tab, setTab] = useState<ClubTab>("People");
     const [isMembersExpanded, setIsMembersExpanded] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
@@ -190,7 +194,7 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
         }
 
         setNewGameDraft(buildNewGameDraft(activeClub.members));
-        setIsMembersExpanded(false);
+        setIsMembersExpanded(true);
     }, [activeClub?.clubId]);
 
     async function loadClubs(token: string, initialLoad = false) {
@@ -841,6 +845,21 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
                                 </div>
                             </div>
 
+                            <div className="club-tabs" role="tablist" aria-label="Club sections">
+                                {CLUB_TABS.map((name) => (
+                                    <button
+                                        key={name}
+                                        className={name === tab ? "nav-item nav-item--active" : "nav-item"}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={name === tab}
+                                        onClick={() => setTab(name)}
+                                    >
+                                        {name}
+                                    </button>
+                                ))}
+                            </div>
+
                             <div className="admin-club-manager__metrics">
                                 <article className="admin-club-manager__metric">
                                     <strong>{activeClub.memberCount}</strong>
@@ -860,12 +879,12 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
                                 </article>
                             </div>
 
-                            <div className="admin-club-manager__forms">
+                            <div className="admin-club-manager__forms" hidden={tab !== "People"}>
                                 <section className="admin-club-manager__section">
                                     <div className="admin-club-manager__section-header">
                                         <div>
-                                            <strong>Add existing user</strong>
-                                            <p className="muted-copy">Search registered accounts and add them directly to the club.</p>
+                                            <strong>Add someone</strong>
+                                            <p className="muted-copy">Search by name or email.</p>
                                         </div>
                                     </div>
 
@@ -908,13 +927,9 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
                                     )}
                                 </section>
 
-                                <section className="admin-club-manager__section">
-                                    <div className="admin-club-manager__section-header">
-                                        <div>
-                                            <strong>Add imported player</strong>
-                                            <p className="muted-copy">Create a synthetic account for legacy PokerNow results or UI testing.</p>
-                                        </div>
-                                    </div>
+                                <details className="more-options">
+                                    <summary>They have no account</summary>
+                                    <p className="muted-copy">Add a name only, with results from before this site.</p>
 
                                     <form className="admin-club-manager__import-form" onSubmit={handleCreateImportedPlayer}>
                                         <input
@@ -950,13 +965,13 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
                                             </label>
                                         </div>
                                         <button className="button button--primary" type="submit" disabled={isMutating}>
-                                            {isMutating ? "Saving..." : "Create imported entry"}
+                                            {isMutating ? "Saving..." : "Add name"}
                                         </button>
                                     </form>
-                                </section>
+                                </details>
                             </div>
 
-                            <section className="admin-club-manager__section">
+                            <section className="admin-club-manager__section" hidden={tab !== "People"}>
                                 <div className="admin-club-manager__section-header">
                                     <div>
                                         <strong>Members</strong>
@@ -994,7 +1009,7 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
                                 )}
                             </section>
 
-                            <section className="admin-club-manager__section">
+                            <section className="admin-club-manager__section" hidden={tab !== "Leaderboard"}>
                                 <div className="admin-club-manager__section-header">
                                     <div>
                                         <strong>Leaderboard entries</strong>
@@ -1066,7 +1081,7 @@ export function AdminClubManager({ roomCreationPolicy }: AdminClubManagerProps) 
                                 )}
                             </section>
 
-                            <section className="admin-club-manager__section">
+                            <section className="admin-club-manager__section" hidden={tab !== "Games"}>
                                 <div className="admin-club-manager__section-header">
                                     <div>
                                         <strong>Recorded games</strong>

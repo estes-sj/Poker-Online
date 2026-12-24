@@ -57,6 +57,7 @@ import type {
   ManagedClubSummary,
   LeaveSeatRequest,
   ManagedRoomSummary,
+  MyRoomSummary,
   PublicRoomSummary,
   RemovePlayerRequest,
   RevealMode,
@@ -1261,6 +1262,19 @@ export class PrismaRoomRegistry implements RoomRegistry {
       return isRoomPubliclyListed(runtimeState.adminOptions)
         ? [{ ...buildPublicRoomSummary(room, runtimeState), guestsAllowed: roomAllowsGuests(guestMode, runtimeState.adminOptions.allowGuests) }]
         : [];
+    });
+  }
+
+  async listMyRooms(accountId: string): Promise<MyRoomSummary[]> {
+    // shortcut: reads every table's state, like the public list. Index players per room if tables number in the thousands.
+    const rooms = await this.database.room.findMany({ select: { slug: true, runtimeState: true } });
+
+    return rooms.flatMap((room) => {
+      const runtimeState = this.requireRuntimeState(room);
+      const row = buildRoomArchiveLedgerRows(runtimeState).find((entry) => entry.sourceAccountId === accountId);
+      const player = runtimeState.table.players.find((entry) => entry.accountId === accountId);
+
+      return row ? [{ slug: room.slug, stack: player?.stack ?? null, netResult: row.netResult }] : [];
     });
   }
 
@@ -3026,7 +3040,7 @@ export class PrismaRoomRegistry implements RoomRegistry {
     return room;
   }
 
-  private requireRuntimeState(room: PersistedRoomRecord): PersistedRoomRuntimeState {
+  private requireRuntimeState(room: Pick<PersistedRoomRecord, "runtimeState">): PersistedRoomRuntimeState {
     if (!room.runtimeState) {
       throw new Error("Room runtime state is missing.");
     }

@@ -47,7 +47,6 @@ import {
 import {
     buildAccountListKey,
     buildActiveReactionMap,
-    buildAdminApprovalQueueKey,
     buildAdminOptionsDraft,
     buildAllInRunoutView,
     buildAllInRunoutViewFromStep,
@@ -105,13 +104,15 @@ import {
     type TableSeatView,
 } from "./room-client-table";
 import type { MediaParticipantState } from "./media-types";
+import { useTableMotion } from "./table-motion";
 import { useTableSoundEffects } from "./table-sound-effects";
+import { TableSoundPanel } from "./table-sound-panel";
 import { MediaAudioRack, ParticipantCameraSurface, useTableMedia } from "./table-media";
 import type { ArchivedHandRecord, Card, HandActionRecord, HeroActionState, LastHandResult, RevealMode, RoomPlayer, RoomSnapshot, SessionState } from "./room-types";
 
 // The height part covers large phones held sideways. The same query is used in the room stylesheets.
 const MOBILE_LAYOUT_MEDIA_QUERY = "(max-width: 900px), (max-height: 500px)";
-const MOBILE_LAYOUT_RECOMMENDATION_STORAGE_KEY = "river-club-mobile-layout-recommendation-dismissed";
+const PHONE_SIDEWAYS_MEDIA_QUERY = "(orientation: landscape)";
 // Pause before a queued move fires so a run of queued checks/folds plays out visibly instead of all at once.
 const QUEUED_ACTION_DELAY_MS = 700;
 const ACTION_PAD_IDLE_DIM_STORAGE_KEY = "river-club-action-pad-idle-dim";
@@ -230,11 +231,6 @@ interface RequestNoticeModalState {
     message: string;
 }
 
-interface AdminApprovalQueueEntry {
-    kind: "seat" | "rebuy";
-    requestId: string;
-}
-
 interface ActionPadOffset {
     x: number;
     y: number;
@@ -307,14 +303,14 @@ export function RoomClient({
     const [chatDraft, setChatDraft] = useState("");
     const [isChatExpanded, setIsChatExpanded] = useState(false);
     const [isChatComposerOpen, setIsChatComposerOpen] = useState(false);
-    const [openMenuPanel, setOpenMenuPanel] = useState<null | "invite" | "seat" | "media" | "rebuy" | "admin">(null);
+    const [openMenuPanel, setOpenMenuPanel] = useState<null | "invite" | "seat" | "media" | "rebuy" | "admin" | "sound">(null);
     const [isReactionMenuOpen, setIsReactionMenuOpen] = useState(false);
     const [isSessionLedgerOpen, setIsSessionLedgerOpen] = useState(false);
     const [sessionLogView, setSessionLogView] = useState<"log" | "ledger">("ledger");
     const [isEngineInfoOpen, setIsEngineInfoOpen] = useState(false);
     const [isHouseRulesOpen, setIsHouseRulesOpen] = useState(false);
     const [isPhoneViewport, setIsPhoneViewport] = useState(false);
-    const [isMobileRecommendationOpen, setIsMobileRecommendationOpen] = useState(false);
+    const [isSideways, setIsSideways] = useState(false);
     const [hasUnreadMobileChat, setHasUnreadMobileChat] = useState(false);
     const [lastSeenChatMessageId, setLastSeenChatMessageId] = useState<string | null>(null);
     const [gestureInput, setGestureInput] = useState("");
@@ -338,7 +334,6 @@ export function RoomClient({
     const [archiveMatchDrafts, setArchiveMatchDrafts] = useState<Record<string, string>>({});
     const [seatApprovalDrafts, setSeatApprovalDrafts] = useState<Record<string, string>>({});
     const [rebuyApprovalDrafts, setRebuyApprovalDrafts] = useState<Record<string, string>>({});
-    const [adminApprovalQueue, setAdminApprovalQueue] = useState<AdminApprovalQueueEntry[]>([]);
     const [adminOptionsDraft, setAdminOptionsDraft] = useState<AdminOptionsDraft>(createEmptyAdminOptionsDraft);
     const [isStopTableConfirmOpen, setIsStopTableConfirmOpen] = useState(false);
     const [selectedLedgerHandId, setSelectedLedgerHandId] = useState<string | null>(null);
@@ -369,7 +364,6 @@ export function RoomClient({
     const actionPadRef = useRef<HTMLElement | null>(null);
     const actionPadDragStateRef = useRef<ActionPadDragState | null>(null);
     const autoActionRef = useRef<string | null>(null);
-    const adminApprovalSeenRef = useRef<Set<string>>(new Set());
     const runoutEquitySnapshotRef = useRef<RunoutEquitySnapshot | null>(null);
     const runoutEquityTrendResetTimerRef = useRef<number | null>(null);
     const runoutTotalStepsRef = useRef(0);
@@ -644,20 +638,20 @@ export function RoomClient({
             return;
         }
 
-        const mediaQuery = window.matchMedia(MOBILE_LAYOUT_MEDIA_QUERY);
+        const phoneQuery = window.matchMedia(MOBILE_LAYOUT_MEDIA_QUERY);
+        const sidewaysQuery = window.matchMedia(PHONE_SIDEWAYS_MEDIA_QUERY);
         const syncViewport = () => {
-            setIsPhoneViewport(mediaQuery.matches);
+            setIsPhoneViewport(phoneQuery.matches);
+            setIsSideways(sidewaysQuery.matches);
         };
 
         syncViewport();
-
-        if (typeof mediaQuery.addEventListener === "function") {
-            mediaQuery.addEventListener("change", syncViewport);
-            return () => mediaQuery.removeEventListener("change", syncViewport);
-        }
-
-        mediaQuery.addListener(syncViewport);
-        return () => mediaQuery.removeListener(syncViewport);
+        phoneQuery.addEventListener("change", syncViewport);
+        sidewaysQuery.addEventListener("change", syncViewport);
+        return () => {
+            phoneQuery.removeEventListener("change", syncViewport);
+            sidewaysQuery.removeEventListener("change", syncViewport);
+        };
     }, []);
 
     useEffect(() => {
@@ -1043,38 +1037,6 @@ export function RoomClient({
     }, [snapshot]);
 
     useEffect(() => {
-        if (!isAdmin || !snapshot) {
-            setAdminApprovalQueue([]);
-            return;
-        }
-
-        const pendingRequests = [
-            ...snapshot.pendingSeatRequests.map((request) => ({ kind: "seat" as const, requestId: request.id, createdAt: request.createdAt })),
-            ...snapshot.pendingRebuyRequests.map((request) => ({ kind: "rebuy" as const, requestId: request.id, createdAt: request.createdAt })),
-        ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
-        const liveKeys = new Set(pendingRequests.map((entry) => buildAdminApprovalQueueKey(entry.kind, entry.requestId)));
-
-        setAdminApprovalQueue((current) => {
-            const filteredCurrent = current.filter((entry) => liveKeys.has(buildAdminApprovalQueueKey(entry.kind, entry.requestId)));
-            const currentKeys = new Set(filteredCurrent.map((entry) => buildAdminApprovalQueueKey(entry.kind, entry.requestId)));
-            const additions = pendingRequests
-                .filter((entry) => {
-                    const key = buildAdminApprovalQueueKey(entry.kind, entry.requestId);
-
-                    if (currentKeys.has(key) || adminApprovalSeenRef.current.has(key)) {
-                        return false;
-                    }
-
-                    adminApprovalSeenRef.current.add(key);
-                    return true;
-                })
-                .map(({ kind, requestId }) => ({ kind, requestId } satisfies AdminApprovalQueueEntry));
-
-            return [...filteredCurrent, ...additions];
-        });
-    }, [isAdmin, snapshot]);
-
-    useEffect(() => {
         if (!snapshot?.currentHand) {
             setPreselectedHeroAction(null);
             autoActionRef.current = null;
@@ -1293,13 +1255,25 @@ export function RoomClient({
         && snapshot?.status === "waiting"
         && (snapshot?.handCount ?? 0) > 0,
     );
-    const activeAdminApproval = adminApprovalQueue[0] ?? null;
-    const activeAdminSeatRequest = activeAdminApproval?.kind === "seat"
-        ? snapshot?.pendingSeatRequests.find((request) => request.id === activeAdminApproval.requestId) ?? null
-        : null;
-    const activeAdminRebuyRequest = activeAdminApproval?.kind === "rebuy"
-        ? snapshot?.pendingRebuyRequests.find((request) => request.id === activeAdminApproval.requestId) ?? null
-        : null;
+    const pendingRequests = isAdmin ? [
+        ...(snapshot?.pendingSeatRequests ?? []).map((request) => ({
+            id: request.id,
+            createdAt: request.createdAt,
+            text: `${request.displayName} wants seat ${request.seatIndex + 1}`,
+            chips: request.requestedStack,
+            approveLabel: "Let in",
+            decide: handleSeatRequestDecision,
+        })),
+        ...(snapshot?.pendingRebuyRequests ?? []).map((request) => ({
+            id: request.id,
+            createdAt: request.createdAt,
+            text: `${request.displayName} wants a rebuy`,
+            chips: request.amount,
+            approveLabel: "Approve",
+            decide: handleRebuyRequestDecision,
+        })),
+    ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)) : [];
+    const nextRequest = pendingRequests[0] ?? null;
     const availableBotSeatIndices = snapshot ? getAvailableBotSeatIndices(snapshot) : [];
     const defaultBotDisplayName = snapshot ? getNextBotDisplayName(snapshot) : "Bot 1";
     const currentActor = tableSnapshot?.currentHand?.actorAccountId
@@ -1351,7 +1325,7 @@ export function RoomClient({
         runoutWinPercentByAccount: runoutEquityState.percentByAccount,
         runoutEquityLeaderAccountIds: runoutEquityState.leaderAccountIds,
         runoutEquityTrendByAccount: runoutEquityState.trendByAccount,
-    }, isPhoneViewport);
+    }, isPhoneViewport ? (isSideways ? "sideways" : "upright") : null);
     const displayedBoards = currentHand
         ? [currentHand.board]
         : allInRunoutView?.visibleBoards ?? getCompletedHandBoards(latestCompletedHand);
@@ -1388,6 +1362,7 @@ export function RoomClient({
         { id: "seat", label: "Seat" },
         ...(canShowRebuyMenu ? [{ id: "rebuy", label: "Rebuy" } as const] : []),
         ...(isAdmin ? [{ id: "admin", label: "Admin" } as const] : []),
+        { id: "sound", label: "Sound" },
     ] as const;
 
     useEffect(() => {
@@ -1506,10 +1481,24 @@ export function RoomClient({
                     {snapshot?.status === "paused" ? <span className="chip-pill">Paused</span> : null}
                     {isArchivedRoom ? <span className="chip-pill">Archived replay</span> : null}
                     <span className="chip-pill">Hand {currentHand?.handNumber ?? latestCompletedHand?.handNumber ?? snapshot?.handCount ?? 0}</span>
-                    {turnMetrics ? <span className="chip-pill chip-pill--timer chip-pill--turn-timer">{turnMetrics.kind === "run-it-twice" ? "Vote" : "Turn"} {formatTurnSeconds(turnMetrics.mainSecondsRemaining)}</span> : null}
-                    {turnMetrics && currentActor ? <span className="chip-pill">Action {currentActor.displayName}</span> : null}
+                    {turnMetrics?.kind === "run-it-twice" ? <span className="chip-pill chip-pill--timer chip-pill--turn-timer">Vote {formatTurnSeconds(turnMetrics.mainSecondsRemaining)}</span> : null}
                     {turnMetrics?.kind === "run-it-twice" ? <span className="chip-pill">Run it twice vote</span> : null}
                 </div>
+
+                {nextRequest ? (
+                    <div key={nextRequest.id} className="table-status-rack__request" role="status">
+                        <span>
+                            <strong>{nextRequest.text}</strong>
+                            {formatNumber(nextRequest.chips)} chips{pendingRequests.length > 1 ? `, ${pendingRequests.length - 1} more waiting` : ""}
+                        </span>
+                        <button className="table-status-rack__control" type="button" onClick={() => void nextRequest.decide(nextRequest.id, false)} disabled={isMutating}>
+                            No
+                        </button>
+                        <button className="table-status-rack__control table-status-rack__control--primary" type="button" onClick={() => void nextRequest.decide(nextRequest.id, true, String(nextRequest.chips))} disabled={isMutating}>
+                            {nextRequest.approveLabel}
+                        </button>
+                    </div>
+                ) : null}
 
                 {isAdmin ? (
                     <div className="table-status-rack__controls">
@@ -1543,6 +1532,7 @@ export function RoomClient({
                 </div>
             ) : null}
 
+            {openMenuPanel === "sound" ? <TableSoundPanel /> : null}
             {openMenuPanel === "seat" ? (
                 <div className="table-menu-drawer__section">
                     <span className="table-menu-drawer__eyebrow">Seat</span>
@@ -2123,6 +2113,7 @@ export function RoomClient({
         </div>
     ) : null;
 
+    useTableMotion(snapshot);
     useTableSoundEffects({
         snapshot,
         accountId,
@@ -2304,41 +2295,6 @@ export function RoomClient({
     }), { buyIn: 0, buyOut: 0, stack: 0, net: 0, wins: 0, rebuys: 0 }) ?? { buyIn: 0, buyOut: 0, stack: 0, net: 0, wins: 0, rebuys: 0 };
     const archiveMatchedCount = archivePreview?.ledger.filter((row) => Boolean(archiveMatchDrafts[row.sourceAccountId])).length ?? 0;
 
-    useEffect(() => {
-        if (!isPhoneViewport) {
-            setIsMobileRecommendationOpen(false);
-            return;
-        }
-
-        if (!viewerHasRoomAccess || typeof window === "undefined") {
-            return;
-        }
-
-        try {
-            const dismissed = window.sessionStorage.getItem(MOBILE_LAYOUT_RECOMMENDATION_STORAGE_KEY);
-
-            if (!dismissed) {
-                setIsMobileRecommendationOpen(true);
-            }
-        } catch {
-            setIsMobileRecommendationOpen(true);
-        }
-    }, [isPhoneViewport, viewerHasRoomAccess]);
-
-    function dismissMobileRecommendation() {
-        setIsMobileRecommendationOpen(false);
-
-        if (typeof window === "undefined") {
-            return;
-        }
-
-        try {
-            window.sessionStorage.setItem(MOBILE_LAYOUT_RECOMMENDATION_STORAGE_KEY, "1");
-        } catch {
-            // Ignore storage failures and just close the modal for this render.
-        }
-    }
-
     function toggleQueuedHeroAction(nextQueuedAction: QueuedHeroAction) {
         setPreselectedHeroAction((current) => areQueuedHeroActionsEqual(current, nextQueuedAction) ? null : nextQueuedAction);
     }
@@ -2490,15 +2446,6 @@ export function RoomClient({
         const minimumWagerTarget = heroActionState && heroWagerInputConfig
             ? getWagerTargetContribution(wagerActionType, String(heroWagerInputConfig.minInputAmount), heroActionState)
             : null;
-        const midpointRaiseAmount = heroWagerInputConfig
-            ? Math.max(
-                heroWagerInputConfig.minInputAmount,
-                Math.min(
-                    heroWagerInputConfig.maxInputAmount,
-                    Math.round((heroWagerInputConfig.minInputAmount + heroWagerInputConfig.maxInputAmount) / 2),
-                ),
-            )
-            : null;
         const showStandaloneAllIn = Boolean(heroActionState?.canAct && heroActionState.allowedActions.includes("all_in") && !canOpenWagerControl);
         const hasQuickCallButton = Boolean(heroActionState?.allowedActions.includes("call"));
         const hasQuickBetButton = Boolean(!hasQuickCallButton && heroActionState?.allowedActions.includes("bet") && minimumWagerTarget !== null);
@@ -2564,38 +2511,19 @@ export function RoomClient({
                                     void handlePlayerAction(wagerActionType);
                                 }}
                             >
-                                <div className="raise-bet-value">
-                                    <p className="label">{wagerActionType === "raise" ? "Raise by" : "Your bet"}</p>
-                                    <div className="value-input-ctn">
-                                        <strong className="value">{formatNumber(currentRaiseAmount)}</strong>
-                                        <span className="table-action-panel__raise-target-copy">
-                                            {wagerActionType === "raise" ? `To ${formatNumber(targetContribution)}` : `${formatNumber(targetContribution)} total`}
-                                        </span>
-                                    </div>
-                                    <input
-                                        className="control-input value-input"
-                                        type="number"
-                                        min={heroWagerInputConfig.minInputAmount}
-                                        max={heroWagerInputConfig.maxInputAmount}
-                                        step={1}
-                                        value={raiseTarget}
-                                        onChange={(event) => setRaiseTarget(event.target.value)}
-                                        disabled={isMutating}
-                                    />
-                                </div>
-
                                 <div className="raise-controller">
                                     <div className="default-bet-buttons">
                                         <button className="table-action-panel__preset-button" type="button" onClick={() => setClampedRaiseAmount(heroWagerInputConfig.minInputAmount)} disabled={isMutating}>
                                             Min
                                         </button>
-                                        {midpointRaiseAmount !== null ? (
-                                            <button className="table-action-panel__preset-button" type="button" onClick={() => setClampedRaiseAmount(midpointRaiseAmount)} disabled={isMutating}>
-                                                Mid
+                                        {/* A pot-sized raise is the pot after calling. */}
+                                        {([["½ pot", 0.5], ["¾ pot", 0.75], ["Pot", 1]] as const).map(([label, share]) => (
+                                            <button key={label} className="table-action-panel__preset-button" type="button" onClick={() => setClampedRaiseAmount(share * ((currentHand?.pot ?? 0) + heroActionState.callAmount))} disabled={isMutating}>
+                                                {label}
                                             </button>
-                                        ) : null}
+                                        ))}
                                         <button className="table-action-panel__preset-button" type="button" onClick={() => setClampedRaiseAmount(heroWagerInputConfig.maxInputAmount)} disabled={isMutating}>
-                                            Max
+                                            All in
                                         </button>
                                     </div>
 
@@ -2618,6 +2546,20 @@ export function RoomClient({
                                         <button className="control-button increase" type="button" onClick={() => setClampedRaiseAmount(currentRaiseAmount + 1)} disabled={isMutating || currentRaiseAmount >= heroWagerInputConfig.maxInputAmount}>
                                             +
                                         </button>
+                                        <label className="table-action-panel__amount">
+                                            <span>{wagerActionType === "raise" ? "By" : "Bet"}</span>
+                                            <input
+                                                className="control-input"
+                                                type="number"
+                                                inputMode="numeric"
+                                                min={heroWagerInputConfig.minInputAmount}
+                                                max={heroWagerInputConfig.maxInputAmount}
+                                                step={1}
+                                                value={raiseTarget}
+                                                onChange={(event) => setRaiseTarget(event.target.value)}
+                                                disabled={isMutating}
+                                            />
+                                        </label>
                                     </div>
                                 </div>
 
@@ -2634,7 +2576,7 @@ export function RoomClient({
                                             !isPhoneViewport ? "with-tip" : "",
                                         ].filter(Boolean).join(" ")}
                                         data-hotkey={!isPhoneViewport ? "enter" : undefined}
-                                        value={wagerActionType === "raise" ? "Raise" : "Bet"}
+                                        value={`${wagerActionType === "raise" ? "Raise to" : "Bet"} ${formatNumber(targetContribution)}`}
                                         disabled={isMutating}
                                     />
                                     <button
@@ -4007,10 +3949,6 @@ export function RoomClient({
         }
     }
 
-    function handleDismissAdminApprovalModal() {
-        setAdminApprovalQueue((current) => current.slice(1));
-    }
-
     function updateBlindLevelDraft(index: number, field: keyof BlindLevelDraft, value: string) {
         setAdminOptionsDraft((current) => ({
             ...current,
@@ -4735,7 +4673,7 @@ export function RoomClient({
                             <div className="table-center__pot">Pot {formatNumber(displayedPot)}</div>
                             <div className="table-board table-center__board">
                                 {buildBoardSlots(displayedBoard).map((slot, index) => (
-                                    <PokerCard key={`board-${index}`} card={slot.card} isFaceUp={slot.isFaceUp} size="board" backLabel={slot.backLabel} />
+                                    <PokerCard key={`board-${index}`} card={slot.card} isFaceUp={slot.isFaceUp} size="board" backLabel="" />
                                 ))}
                             </div>
                             {displayedAdditionalBoards.length ? (
@@ -4752,7 +4690,7 @@ export function RoomClient({
                                     ))}
                                 </div>
                             ) : null}
-                            {turnMetrics && (currentActor || turnMetrics.kind === "run-it-twice") ? (
+                            {turnMetrics?.kind === "run-it-twice" ? (
                                 <div className={[
                                     "table-center__turn-clock",
                                     turnMetrics.isUsingTimeBank ? "table-center__turn-clock--timebank" : "",
@@ -4766,9 +4704,13 @@ export function RoomClient({
                                     </span>
                                 </div>
                             ) : null}
-                            <p className="table-center__status">{centerStatus}</p>
+                            {heroActionState?.canAct
+                                ? <p className="table-center__status table-center__status--you">Your turn</p>
+                                : currentHand?.actorAccountId && snapshot?.status !== "paused"
+                                    ? null
+                                    : <p className="table-center__status">{centerStatus}</p>}
                             {showCenterReadyButton || showCenterStartHand ? (
-                                <div className="table-center__actions">
+                                <div className={`table-center__actions${currentHand ? " table-center__actions--during-hand" : ""}`}>
                                     {showCenterReadyButton ? (
                                         <button className="button button--primary table-center__action" type="button" onClick={() => void handleReadyToggle()} disabled={isMutating}>
                                             Ready
@@ -5092,7 +5034,16 @@ export function RoomClient({
                                                 </div>
 
                                                 <div className="table-seat__footer">
-                                                    {seat.statusLabel && !showPinnedHandLabel ? <span className={`table-seat__state table-seat__state--${seat.stateTone}`}>{seat.statusLabel}</span> : null}
+                                                    {activeSeatTurnMetrics ? (
+                                                        <span className={[
+                                                            "table-seat__clock",
+                                                            activeSeatTurnMetrics.isUsingTimeBank || activeSeatTurnMetrics.isMainLow ? "table-seat__clock--low" : "",
+                                                        ].filter(Boolean).join(" ")}>
+                                                            {activeSeatTurnMetrics.isUsingTimeBank ? activeSeatTurnMetrics.timeBankSecondsRemaining : activeSeatTurnMetrics.mainSecondsRemaining}
+                                                        </span>
+                                                    ) : seat.statusLabel && seat.statusLabel !== "Ready" && seat.statusLabel !== "Folded" && !showPinnedHandLabel ? (
+                                                        <span className={`table-seat__state table-seat__state--${seat.stateTone}`}>{seat.statusLabel}</span>
+                                                    ) : null}
                                                     <span className="table-seat__seat-label">Seat {seat.seatIndex + 1}</span>
                                                 </div>
                                             </div>
@@ -5354,96 +5305,6 @@ export function RoomClient({
                             </button>
                             <button className="button button--danger" type="button" onClick={() => void handleConfirmStopTable()} disabled={isMutating}>
                                 Stop table
-                            </button>
-                        </div>
-                    </section>
-                </div>
-            ) : null}
-
-            {activeAdminSeatRequest ? (
-                <div className="table-dialog" role="dialog" aria-modal="true" aria-label="Seat approval request">
-                    <button className="table-dialog__backdrop" type="button" aria-label="Review later" onClick={handleDismissAdminApprovalModal} />
-                    <section className="table-dialog__panel table-dialog__panel--compact">
-                        <header className="table-dialog__header">
-                            <div>
-                                <span className="table-menu-drawer__eyebrow">Seat approval</span>
-                                <h2>{activeAdminSeatRequest.displayName} wants Seat {activeAdminSeatRequest.seatIndex + 1}</h2>
-                                <p>Approve, deny, or leave this request for later review.</p>
-                            </div>
-                            <button className="table-dialog__close" type="button" onClick={handleDismissAdminApprovalModal} aria-label="Review later">
-                                ×
-                            </button>
-                        </header>
-
-                        <label className="table-admin-field">
-                            <span>Requested stack</span>
-                            <input
-                                className="control-input"
-                                type="number"
-                                min={snapshot?.buyInState.minRebuyAmount ?? 1}
-                                max={snapshot?.buyInState.maxRebuyAmount}
-                                step={1}
-                                value={seatApprovalDrafts[activeAdminSeatRequest.id] ?? String(activeAdminSeatRequest.requestedStack)}
-                                onChange={(event) => setSeatApprovalDrafts((current) => ({ ...current, [activeAdminSeatRequest.id]: event.target.value }))}
-                            />
-                        </label>
-
-                        {actionError ? <p className="form-error table-dialog__error">{actionError}</p> : null}
-
-                        <div className="table-dialog__actions">
-                            <button className="button button--secondary" type="button" onClick={handleDismissAdminApprovalModal} disabled={isMutating}>
-                                Later
-                            </button>
-                            <button className="button button--secondary" type="button" onClick={() => void handleSeatRequestDecision(activeAdminSeatRequest.id, false)} disabled={isMutating}>
-                                No
-                            </button>
-                            <button className="button button--primary" type="button" onClick={() => void handleSeatRequestDecision(activeAdminSeatRequest.id, true, seatApprovalDrafts[activeAdminSeatRequest.id])} disabled={isMutating}>
-                                Yes
-                            </button>
-                        </div>
-                    </section>
-                </div>
-            ) : null}
-
-            {activeAdminRebuyRequest ? (
-                <div className="table-dialog" role="dialog" aria-modal="true" aria-label="Rebuy approval request">
-                    <button className="table-dialog__backdrop" type="button" aria-label="Review later" onClick={handleDismissAdminApprovalModal} />
-                    <section className="table-dialog__panel table-dialog__panel--compact">
-                        <header className="table-dialog__header">
-                            <div>
-                                <span className="table-menu-drawer__eyebrow">Rebuy approval</span>
-                                <h2>{activeAdminRebuyRequest.displayName} requested a rebuy</h2>
-                                <p>Approve, deny, or leave this rebuy waiting.</p>
-                            </div>
-                            <button className="table-dialog__close" type="button" onClick={handleDismissAdminApprovalModal} aria-label="Review later">
-                                ×
-                            </button>
-                        </header>
-
-                        <label className="table-admin-field">
-                            <span>Rebuy amount</span>
-                            <input
-                                className="control-input"
-                                type="number"
-                                min={snapshot?.buyInState.minRebuyAmount ?? 1}
-                                max={snapshot?.buyInState.maxRebuyAmount}
-                                step={1}
-                                value={rebuyApprovalDrafts[activeAdminRebuyRequest.id] ?? String(activeAdminRebuyRequest.amount)}
-                                onChange={(event) => setRebuyApprovalDrafts((current) => ({ ...current, [activeAdminRebuyRequest.id]: event.target.value }))}
-                            />
-                        </label>
-
-                        {actionError ? <p className="form-error table-dialog__error">{actionError}</p> : null}
-
-                        <div className="table-dialog__actions">
-                            <button className="button button--secondary" type="button" onClick={handleDismissAdminApprovalModal} disabled={isMutating}>
-                                Later
-                            </button>
-                            <button className="button button--secondary" type="button" onClick={() => void handleRebuyRequestDecision(activeAdminRebuyRequest.id, false)} disabled={isMutating}>
-                                No
-                            </button>
-                            <button className="button button--primary" type="button" onClick={() => void handleRebuyRequestDecision(activeAdminRebuyRequest.id, true, rebuyApprovalDrafts[activeAdminRebuyRequest.id])} disabled={isMutating}>
-                                Yes
                             </button>
                         </div>
                     </section>
@@ -5745,30 +5606,6 @@ export function RoomClient({
                             </button>
                             <button className="button button--primary" type="button" onClick={() => void handleConfirmArchiveTable()} disabled={isMutating}>
                                 Archive table
-                            </button>
-                        </div>
-                    </section>
-                </div>
-            ) : null}
-
-            {isPhoneViewport && isMobileRecommendationOpen ? (
-                <div className="table-dialog" role="dialog" aria-modal="true" aria-label="Phone layout notice">
-                    <button className="table-dialog__backdrop" type="button" aria-label="Close phone layout notice" onClick={dismissMobileRecommendation} />
-                    <section className="table-dialog__panel table-dialog__panel--compact table-dialog__panel--mobile-advisory">
-                        <header className="table-dialog__header">
-                            <div>
-                                <span className="table-menu-drawer__eyebrow">Phone layout</span>
-                                <h2>Best on a tablet or computer</h2>
-                                <p>Phone mode now mirrors the desktop table layout, including the in-table action pad, chat surface, and menu cluster.</p>
-                            </div>
-                            <button className="table-dialog__close" type="button" onClick={dismissMobileRecommendation} aria-label="Close phone layout notice">
-                                ×
-                            </button>
-                        </header>
-
-                        <div className="table-dialog__actions">
-                            <button className="button button--secondary" type="button" onClick={dismissMobileRecommendation}>
-                                Continue on phone
                             </button>
                         </div>
                     </section>

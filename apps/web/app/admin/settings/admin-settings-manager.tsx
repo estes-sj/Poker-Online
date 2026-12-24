@@ -69,8 +69,8 @@ export function AdminSettingsManager({ roomCreationPolicy }: AdminSettingsManage
         })();
     }, [roomCreationPolicy.adminUsername]);
 
-    async function save() {
-        if (!session || !selectedMode) {
+    async function save(mode: GuestMode) {
+        if (!session) {
             return;
         }
 
@@ -79,11 +79,12 @@ export function AdminSettingsManager({ roomCreationPolicy }: AdminSettingsManage
         setNotice(null);
 
         try {
-            const payload = await requestSettings(session.token, "POST", selectedMode);
+            const payload = await requestSettings(session.token, "POST", mode);
             setSavedMode(payload);
             setSelectedMode(payload);
-            setNotice("Saved. The change applies to new joins right away.");
+            setNotice("Saved. New joins use this right away.");
         } catch (saveError) {
+            setSelectedMode(savedMode);
             setError(saveError instanceof Error ? saveError.message : "Unable to save settings.");
         } finally {
             setIsSaving(false);
@@ -125,7 +126,10 @@ export function AdminSettingsManager({ roomCreationPolicy }: AdminSettingsManage
                                 name="guestMode"
                                 value={option.value}
                                 checked={selectedMode === option.value}
-                                onChange={() => setSelectedMode(option.value)}
+                                onChange={() => {
+                                    setSelectedMode(option.value);
+                                    void save(option.value);
+                                }}
                             />
                             <span className="choice__text">
                                 <span className="choice__label">{option.label}</span>
@@ -139,14 +143,7 @@ export function AdminSettingsManager({ roomCreationPolicy }: AdminSettingsManage
             <div className="form-footer">
                 {error ? <p className="form-error">{error}</p> : null}
                 {notice ? <p className="form-success form-success--plain">{notice}</p> : null}
-                <button
-                    className="button button--primary"
-                    type="button"
-                    onClick={() => void save()}
-                    disabled={isLoading || isSaving || !selectedMode || selectedMode === savedMode}
-                >
-                    {isSaving ? "Saving..." : "Save"}
-                </button>
+                {isSaving ? <p className="form-success form-success--plain">Saving...</p> : null}
             </div>
         </section>
     );

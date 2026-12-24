@@ -604,7 +604,6 @@ async function openBrowser(player, browser) {
     : { viewport: { width: 1440, height: 900 }, permissions: ["camera", "microphone"] });
   await context.addInitScript((session) => {
     window.localStorage.setItem("river-club-session", JSON.stringify(session));
-    window.sessionStorage.setItem("river-club-mobile-layout-recommendation-dismissed", "1");
   }, player.session);
   const page = await context.newPage();
   page.on("console", (message) => {

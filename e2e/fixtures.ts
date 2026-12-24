@@ -126,8 +126,6 @@ async function newContext(browser: Browser, session: Session | null) {
       window.localStorage.setItem("river-club-session", JSON.stringify(stored));
       window.sessionStorage.setItem("e2e-signed-in", "1");
     }
-
-    window.sessionStorage.setItem("river-club-mobile-layout-recommendation-dismissed", "1");
   }, session);
   return context;
 }

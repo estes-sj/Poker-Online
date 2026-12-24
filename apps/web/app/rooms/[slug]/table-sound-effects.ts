@@ -4,8 +4,9 @@ import { useEffect, useRef } from "react";
 
 import { isRealWin } from "./room-client-helpers";
 import type { RoomSnapshot } from "./room-types";
+import { getSoundMix, type SoundGroup } from "./table-sound-mix";
 
-type TableSoundName =
+export type TableSoundName =
     | "requestNotification"
     | "handDealt"
     | "check"
@@ -20,6 +21,7 @@ type TableSoundName =
 
 interface TableSoundEffectSpec {
     src: string;
+    group: SoundGroup;
     volume: number;
 }
 
@@ -45,49 +47,63 @@ interface UseTableSoundEffectsOptions {
 const TABLE_SOUND_EFFECTS: Record<TableSoundName, TableSoundEffectSpec> = {
     requestNotification: {
         src: "/sounds/table/request-notification.mp3",
+        group: "alerts",
         volume: 0.55,
     },
     handDealt: {
         src: "/sounds/table/chip-action.mp3",
+        group: "game",
         volume: 0.45,
     },
     check: {
         src: "/sounds/table/check.mp3",
+        group: "game",
         volume: 0.45,
     },
     fold: {
         src: "/sounds/table/fold.mp3",
+        group: "game",
         volume: 0.6,
     },
     chipAction: {
         src: "/sounds/table/chip-action.mp3",
+        group: "game",
         volume: 0.45,
     },
     yourTurn: {
         src: "/sounds/table/your-turn.mp3",
+        group: "alerts",
         volume: 0.6,
     },
     cardReveal: {
         src: "/sounds/table/card-reveal.mp3",
+        group: "game",
         volume: 0.5,
     },
     flopReveal: {
         src: "/sounds/table/flop-reveal.mp3",
+        group: "game",
         volume: 0.5,
     },
     victory: {
         src: "/sounds/table/victory.wav",
+        group: "game",
         volume: 0.7,
     },
     turnCountdown: {
         src: "/sounds/table/turn-countdown.mp3",
+        group: "alerts",
         volume: 0.5,
     },
     chatMessage: {
         src: "/sounds/table/request-notification.mp3",
+        group: "chat",
         volume: 0.45,
     },
 };
+
+// Other players' moves stay in the background, so your own and the alerts stand out.
+const QUIET = 0.55;
 
 class TableSoundBank {
     private unlocked = false;
@@ -112,19 +128,29 @@ class TableSoundBank {
         this.unlocked = true;
     }
 
-    play(soundName: TableSoundName) {
+    play(soundName: TableSoundName, level = 1) {
         if (!this.unlocked) {
             return;
         }
 
         const template = this.templates.get(soundName);
+        const { group } = TABLE_SOUND_EFFECTS[soundName];
+        const volume = getSoundMix()[group] * level;
 
-        if (!template) {
+        if (!template || volume === 0) {
             return;
         }
 
         const instance = template.cloneNode(true) as HTMLAudioElement;
-        instance.volume = template.volume;
+        // shortcut: iPhones ignore volume, so there a level only turns the sound on or off. Web Audio gain would fix it.
+        instance.volume = template.volume * volume;
+
+        // Repeated clicks of the same file sound mechanical, so each one is a little higher or lower.
+        if (group === "game" && soundName !== "victory") {
+            instance.preservesPitch = false;
+            instance.playbackRate = 0.95 + Math.random() * 0.1;
+        }
+
         void instance.play().catch(() => undefined);
     }
 }
@@ -227,18 +253,20 @@ export function useTableSoundEffects({
             const appendedActions = currentHand.actions.slice(previousSnapshot.currentHand.actions.length);
 
             for (const action of appendedActions) {
+                const isOwn = action.actorAccountId === accountId;
+
                 if (action.type === "check") {
-                    playTableSound(soundBankRef, "check");
+                    playTableSound(soundBankRef, "check", isOwn ? 1 : QUIET);
                     continue;
                 }
 
                 if (action.type === "fold") {
-                    playTableSound(soundBankRef, "fold");
+                    playTableSound(soundBankRef, "fold", isOwn ? 1 : QUIET);
                     continue;
                 }
 
                 if (action.type === "call" || action.type === "bet" || action.type === "raise" || action.type === "all_in") {
-                    playTableSound(soundBankRef, "chipAction");
+                    playTableSound(soundBankRef, "chipAction", isOwn || action.type === "all_in" ? 1 : QUIET);
                 }
             }
         }
@@ -383,6 +411,20 @@ function buildPendingRequestKeys(snapshot: RoomSnapshot | null): string[] {
     ];
 }
 
-function playTableSound(soundBankRef: React.MutableRefObject<TableSoundBank | null>, soundName: TableSoundName) {
-    soundBankRef.current?.play(soundName);
+function playTableSound(soundBankRef: React.MutableRefObject<TableSoundBank | null>, soundName: TableSoundName, level = 1) {
+    soundBankRef.current?.play(soundName, level);
+}
+
+/** Plays one sound at its current volume, from the sound menu. */
+export function previewTableSound(soundName: TableSoundName) {
+    const { src, volume, group } = TABLE_SOUND_EFFECTS[soundName];
+    const level = getSoundMix()[group];
+
+    if (level === 0) {
+        return;
+    }
+
+    const audio = new Audio(src);
+    audio.volume = volume * level;
+    void audio.play().catch(() => undefined);
 }

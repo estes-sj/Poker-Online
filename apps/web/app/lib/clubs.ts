@@ -85,3 +85,16 @@ export async function fetchClub(slug: string): Promise<ClubDetails | null> {
         return null;
     }
 }
+
+export function profitClass(value: number): string {
+    if (value > 0) {
+        return "value--positive";
+    }
+
+    return value < 0 ? "value--negative" : "";
+}
+
+export function formatProfit(value: number): string {
+    const prefix = value > 0 ? "+" : "";
+    return `${prefix}${value.toLocaleString()}`;
+}

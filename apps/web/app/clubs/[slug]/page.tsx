@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { YouTag } from "../../components/my-rooms";
 import { PageHeader, SiteHeader } from "../../components/site-header";
-import { fetchClub } from "../../lib/clubs";
+import { fetchClub, formatProfit, profitClass, type ClubGameLedger } from "../../lib/clubs";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,8 @@ export default async function ClubDetailPage({
         : Array.isArray(resolvedSearchParams.game)
             ? resolvedSearchParams.game[0]
             : undefined;
+    const largestProfit = Math.max(1, ...club.leaderboard.map((entry) => Math.abs(entry.totalProfit)));
+    const lastFourGames = club.gameHistory.slice(0, 4).reverse();
     const selectedGame = club.gameHistory.find((game) => game.gameId === requestedGameId) ?? club.gameHistory[0] ?? null;
 
     return (
@@ -71,7 +74,8 @@ export default async function ClubDetailPage({
                                         <th scope="col" className="data-table__rank">#</th>
                                         <th scope="col">Player</th>
                                         <th scope="col" className="data-table__num">Games</th>
-                                        <th scope="col">Source</th>
+                                        <th scope="col">Last {Math.max(1, lastFourGames.length)}</th>
+                                        <th scope="col" className="data-table__bar"><span className="visually-hidden">Net as a bar</span></th>
                                         <th scope="col" className="data-table__num">Net</th>
                                     </tr>
                                 </thead>
@@ -79,9 +83,17 @@ export default async function ClubDetailPage({
                                     {club.leaderboard.map((entry, index) => (
                                         <tr key={entry.entryKey}>
                                             <td className="data-table__rank">{index + 1}</td>
-                                            <td className="data-table__strong">{entry.displayName ?? entry.username}</td>
+                                            <td className="data-table__strong">
+                                                {entry.displayName ?? entry.username} <YouTag accountIds={[entry.accountId, ...entry.accountIds]} />
+                                                {entry.isBalancingEntry ? <span className="tag">Balance</span> : null}
+                                            </td>
                                             <td className="data-table__num">{entry.gamesPlayed}</td>
-                                            <td className="data-table__muted">{entry.isBalancingEntry ? "Balance" : entry.isDerivedFromRecordedGames ? "Recorded" : entry.isSynthetic ? "Imported" : "Account"}</td>
+                                            <td><RecentForm games={lastFourGames} accountIds={[entry.accountId, ...entry.accountIds]} /></td>
+                                            <td className="data-table__bar">
+                                                <span className="net-bar" aria-hidden="true">
+                                                    <i className={entry.totalProfit < 0 ? "net-bar__down" : "net-bar__up"} style={{ width: `${(Math.abs(entry.totalProfit) / largestProfit) * 50}%` }} />
+                                                </span>
+                                            </td>
                                             <td className={`data-table__num ${profitClass(entry.totalProfit)}`}>
                                                 {formatProfit(entry.totalProfit)}
                                             </td>
@@ -168,17 +180,25 @@ export default async function ClubDetailPage({
     );
 }
 
-function profitClass(value: number): string {
-    if (value > 0) {
-        return "value--positive";
-    }
+/** One mark per recent game, oldest first: up for a win, down for a loss, flat when they did not play or broke even. */
+function RecentForm({ games, accountIds }: { games: ClubGameLedger[]; accountIds: string[] }) {
+    const results = games.map((game) => game.ledger
+        .filter((entry) => accountIds.includes(entry.accountId))
+        .reduce((sum, entry) => sum + entry.netResult, 0));
+    const largest = Math.max(1, ...results.map(Math.abs));
 
-    return value < 0 ? "value--negative" : "";
-}
-
-function formatProfit(value: number): string {
-    const prefix = value > 0 ? "+" : "";
-    return `${prefix}${value.toLocaleString()}`;
+    return (
+        <span className="form-marks">
+            <span className="visually-hidden">{results.map((net) => (net > 0 ? "won" : net < 0 ? "lost" : "even")).join(", ")}</span>
+            {results.map((net, index) => (
+                <i
+                    key={games[index]!.gameId}
+                    className={net > 0 ? "form-marks__up" : net < 0 ? "form-marks__down" : undefined}
+                    style={{ height: 3 + (Math.abs(net) / largest) * 9 }}
+                />
+            ))}
+        </span>
+    );
 }
 
 function formatAmount(value: number): string {

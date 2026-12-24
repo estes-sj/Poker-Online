@@ -152,6 +152,17 @@ describe("access", () => {
     expect((await request("POST", "/rooms", guest, { name: "Guest room" })).status).toBe(400);
   });
 
+  it("lists a player's own seats and results, and nobody else's", async () => {
+    const { slug, players: [host, other], actor, snapshot } = await startedTable(2);
+    await ok("POST", `/rooms/${slug}/action`, actor(snapshot), { actionType: "fold" });
+    const mine = await Promise.all([host!, other!].map(async (player) => (await ok("GET", "/me/rooms", player)).find((room: { slug: string }) => room.slug === slug)));
+    expect(mine[0].netResult).toBe(mine[0].stack - 1000);
+    expect(mine[0].netResult).not.toBe(0);
+    expect(mine[1].netResult).toBe(-mine[0].netResult);
+    expect((await ok("GET", "/me/rooms", await createPlayer())).some((room: { slug: string }) => room.slug === slug)).toBe(false);
+    expect((await request("GET", "/me/rooms")).status).toBe(401);
+  });
+
   it("lists public tables only", async () => {
     const host = await createPlayer();
     const [listed, hidden] = [await createRoom(host), await createRoom(host, { isPubliclyListed: false })];

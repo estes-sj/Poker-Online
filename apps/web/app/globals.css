@@ -2142,8 +2142,7 @@ button {
   cursor: grabbing;
 }
 
-.table-dialog__panel--mobile-actions,
-.table-dialog__panel--mobile-advisory {
+.table-dialog__panel--mobile-actions {
   width: min(420px, calc(100vw - 20px));
 }
 
@@ -2610,55 +2609,6 @@ button {
 .table-action-panel .raise-controller-form .action-buttons .button-1.action-button {
   flex: 1 1 0;
   min-width: 0;
-}
-
-.table-action-panel .raise-bet-value {
-  min-height: 4.7rem;
-  padding: 0.68rem 0.8rem;
-  border-radius: 0.5rem;
-  background: linear-gradient(180deg, #2a2d31 0%, #1a1d20 100%);
-  box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.3);
-  color: #fff;
-}
-
-.table-action-panel .raise-bet-value .label {
-  margin: 0;
-  font-size: 0.56rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(245, 240, 223, 0.64);
-}
-
-.table-action-panel .value-input-ctn {
-  display: grid;
-  gap: 0.16rem;
-  margin-top: 0.44rem;
-}
-
-.table-action-panel .value-input-ctn .value {
-  font-size: 1.56rem;
-  line-height: 1;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.table-action-panel .value-input {
-  margin-top: 0.56rem;
-  width: 100%;
-  min-height: 2rem;
-  border-radius: 0.3rem;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-}
-
-.table-action-panel__raise-target-copy {
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgba(245, 240, 223, 0.72);
 }
 
 .table-action-panel .raise-controller {
@@ -4947,10 +4897,6 @@ button {
     grid-template-columns: 1fr;
   }
 
-  .table-dialog__panel--mobile-advisory .table-dialog__header p {
-    max-width: 34ch;
-  }
-
   .table-chat-panel__composer,
   .table-center__actions,
   .table-action-panel__raise-row,
@@ -5018,7 +4964,6 @@ button {
     width: 100%;
   }
 
-  .table-action-panel .raise-bet-value,
   .table-action-panel .raise-controller {
     min-height: auto;
   }
@@ -5029,10 +4974,6 @@ button {
 
   .table-action-panel__slider-controls {
     margin-top: 0.72rem;
-  }
-
-  .table-action-panel .value-input-ctn .value {
-    font-size: 1.18rem;
   }
 
   .table-action-panel__vote-block,

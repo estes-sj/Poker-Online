@@ -94,82 +94,21 @@ const TABLE_LAYOUTS: Record<number, ReadonlyArray<{ left: number; top: number }>
     ],
 };
 
-// Phone seats stay out of the 44-68% band, where the pot, board and turn clock sit.
-// Rows at 72%+ point their action pills up and rows at 30% or less point them down.
-const PHONE_TABLE_LAYOUTS: Record<number, ReadonlyArray<{ left: number; top: number }>> = {
-    2: [
-        { left: 50, top: 88 },
-        { left: 50, top: 16 },
-    ],
-    3: [
-        { left: 50, top: 88 },
-        { left: 24, top: 30 },
-        { left: 76, top: 30 },
-    ],
-    4: [
-        { left: 50, top: 88 },
-        { left: 20, top: 34 },
-        { left: 50, top: 16 },
-        { left: 80, top: 34 },
-    ],
-    5: [
-        { left: 50, top: 88 },
-        { left: 20, top: 72 },
-        { left: 30, top: 22 },
-        { left: 70, top: 22 },
-        { left: 80, top: 72 },
-    ],
-    6: [
-        { left: 50, top: 88 },
-        { left: 20, top: 72 },
-        { left: 18, top: 34 },
-        { left: 50, top: 16 },
-        { left: 82, top: 34 },
-        { left: 80, top: 72 },
-    ],
-    7: [
-        { left: 50, top: 88 },
-        { left: 20, top: 72 },
-        { left: 17, top: 39 },
-        { left: 32, top: 18 },
-        { left: 68, top: 18 },
-        { left: 83, top: 39 },
-        { left: 80, top: 72 },
-    ],
-    8: [
-        { left: 50, top: 88 },
-        { left: 20, top: 72 },
-        { left: 16, top: 40 },
-        { left: 19, top: 28 },
-        { left: 50, top: 16 },
-        { left: 81, top: 28 },
-        { left: 84, top: 40 },
-        { left: 80, top: 72 },
-    ],
-    9: [
-        { left: 50, top: 88 },
-        { left: 20, top: 72 },
-        { left: 16, top: 40 },
-        { left: 19, top: 28 },
-        { left: 35, top: 16 },
-        { left: 65, top: 16 },
-        { left: 81, top: 28 },
-        { left: 84, top: 40 },
-        { left: 80, top: 72 },
-    ],
-    10: [
-        { left: 50, top: 88 },
-        { left: 20, top: 72 },
-        { left: 16, top: 40 },
-        { left: 18, top: 28 },
-        { left: 20, top: 16 },
-        { left: 50, top: 16 },
-        { left: 80, top: 16 },
-        { left: 82, top: 28 },
-        { left: 84, top: 40 },
-        { left: 80, top: 72 },
-    ],
-};
+// Ten places around the table for phones, hero first. Smaller tables use every other place or so.
+// Upright, the seats stay clear of the board and the buttons below it. Sideways, they stay clear of the button column on the right.
+const PHONE_SEAT_RINGS = {
+    upright: [[50, 80], [20, 66], [17, 44], [17, 30.5], [20, 17], [50, 17], [80, 17], [83, 30.5], [83, 44], [80, 66]],
+    sideways: [[40, 85], [16, 85], [8, 53], [8, 24], [24, 24], [40, 24], [56, 24], [72, 24], [72, 53], [64, 85]],
+} as const;
+
+export type PhoneLayout = keyof typeof PHONE_SEAT_RINGS;
+
+function getPhoneSeatLayout(totalSeats: number, phoneLayout: PhoneLayout): Array<{ left: number; top: number }> {
+    return Array.from({ length: totalSeats }, (_, index) => {
+        const [left, top] = PHONE_SEAT_RINGS[phoneLayout][Math.round((index * 10) / totalSeats)]!;
+        return { left, top };
+    });
+}
 
 interface SeatCardAdjustment {
     desktopX: number;
@@ -249,10 +188,10 @@ export function buildTableSeats(
         runoutEquityLeaderAccountIds?: ReadonlySet<string>;
         runoutEquityTrendByAccount?: ReadonlyMap<string, EquityTrend>;
     },
-    usePhoneLayout = false,
+    phoneLayout: PhoneLayout | null = null,
 ): TableSeatView[] {
     const totalSeats = clampSeatCount(snapshot?.maxPlayers ?? 6);
-    const layout = (usePhoneLayout ? PHONE_TABLE_LAYOUTS : TABLE_LAYOUTS)[totalSeats] ?? TABLE_LAYOUTS[totalSeats]!;
+    const layout = phoneLayout ? getPhoneSeatLayout(totalSeats, phoneLayout) : TABLE_LAYOUTS[totalSeats]!;
     const anchorSeat = typeof heroSeatIndex === "number" ? heroSeatIndex : 0;
     const seatOrder = Array.from({ length: totalSeats }, (_, index) => (anchorSeat + index) % totalSeats);
     const isArchivedSnapshot = snapshot?.status === "archived";
@@ -375,7 +314,7 @@ export function buildTableSeats(
                 ? 2
                 : player && currentHand
                     ? currentHand.playerCardCounts[player.accountId] ?? 0
-                    : player && !usePhoneLayout && completedHandParticipantAccountIds.has(player.accountId)
+                    : player && !phoneLayout && completedHandParticipantAccountIds.has(player.accountId)
                         ? 2
                         : 0,
             revealedCards,
@@ -390,7 +329,7 @@ export function buildTableSeats(
             runoutEquityTrend: player ? runoutEquityTrendByAccount.get(player.accountId) ?? "steady" : "steady",
             isRunoutEquityLeader: Boolean(player && runoutEquityLeaderAccountIds.has(player.accountId)),
             // Upper phone rows hang their pills below the pod, so facing seats do not trade pills across the felt.
-            mediaPlacement: usePhoneLayout && position.top <= 30 ? "below" : getSeatMediaPlacement(position),
+            mediaPlacement: phoneLayout && position.top <= 30 ? "below" : getSeatMediaPlacement(position),
             shiftCardsLeftMore: false,
             shiftCardsRightMore: false,
         } satisfies TableSeatView;

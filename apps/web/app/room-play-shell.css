@@ -672,7 +672,7 @@
   backdrop-filter: blur(18px);
 }
 
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) {
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) {
   background: rgba(8, 12, 14, 0.97);
   border: 1px solid rgba(245, 240, 223, 0.1);
   box-shadow: rgba(0, 0, 0, 0.48) 0 0 1.9rem 0.28rem;
@@ -733,15 +733,15 @@
   font-size: 0.74rem;
 }
 
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-dialog__header h2 {
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-dialog__header h2 {
   color: rgba(245, 240, 223, 0.94);
 }
 
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-dialog__header p,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .muted-copy,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-field span,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-field small,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-list__item span {
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-dialog__header p,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .muted-copy,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-field span,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-field small,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-list__item span {
   color: rgba(245, 240, 223, 0.62);
 }
 
@@ -756,7 +756,7 @@
   line-height: 1;
 }
 
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-dialog__close {
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-dialog__close {
   border-color: rgba(245, 240, 223, 0.12);
   background: rgba(245, 240, 223, 0.04);
   color: rgba(245, 240, 223, 0.82);
@@ -766,16 +766,16 @@
 .table-menu-drawer .table-admin-field--toggle,
 .table-menu-drawer .table-admin-schedule__row,
 .table-menu-drawer .table-admin-list__item,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-card,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-field--toggle,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-schedule__row,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-list__item {
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-card,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-field--toggle,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-schedule__row,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-list__item {
   background: rgba(245, 240, 223, 0.04);
   border-color: rgba(245, 240, 223, 0.08);
 }
 
 .table-menu-drawer .table-admin-schedule__row--invalid,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .table-admin-schedule__row--invalid {
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .table-admin-schedule__row--invalid {
   background: rgba(197, 32, 32, 0.06);
   border-color: rgba(197, 32, 32, 0.18);
 }
@@ -783,9 +783,9 @@
 .table-menu-drawer .control-input,
 .table-menu-drawer textarea,
 .table-menu-drawer select,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) .control-input,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) textarea,
-.table-dialog__panel:not(.table-dialog__panel--mobile-actions):not(.table-dialog__panel--mobile-advisory) select {
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) .control-input,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) textarea,
+.table-dialog__panel:not(.table-dialog__panel--mobile-actions) select {
   background: rgba(12, 16, 19, 0.9);
   border-color: rgba(101, 112, 121, 0.56);
   color: rgba(245, 240, 223, 0.92);

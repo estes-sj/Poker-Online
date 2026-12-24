@@ -1,11 +1,14 @@
 import Link from "next/link";
 
 import { ControlDesk } from "./components/control-desk";
+import { LiveTable } from "./components/live-table";
+import { MyRoomsProvider } from "./components/my-rooms";
 import { SiteHeader } from "./components/site-header";
 import { WhatsChanged } from "./components/whats-changed";
 import { getBrandName } from "./lib/brand";
 import { fetchGuestMode } from "./lib/guest-policy";
 import { getRoomCreationPolicy } from "./lib/room-creation-policy";
+import { fetchRooms } from "./lib/rooms";
 
 export const dynamic = "force-dynamic";
 
@@ -31,13 +34,16 @@ const features = [
 export default async function HomePage() {
     const brandName = getBrandName();
     const roomCreationPolicy = getRoomCreationPolicy();
-    const guestMode = await fetchGuestMode();
+    const [guestMode, rooms] = await Promise.all([fetchGuestMode(), fetchRooms()]);
+    const activeRooms = rooms.filter((room) => room.status === "active");
 
     return (
         <div className="site">
             <SiteHeader current="home" />
             <main className="site-main home">
-                <WhatsChanged />
+                <MyRoomsProvider>
+                    <LiveTable rooms={activeRooms} />
+                </MyRoomsProvider>
 
                 <section className="home__intro">
                     <h1>Private poker tables for your group.</h1>
@@ -61,6 +67,7 @@ export default async function HomePage() {
                 </dl>
 
                 <ControlDesk roomCreationPolicy={roomCreationPolicy} guestMode={guestMode} />
+                <WhatsChanged />
             </main>
         </div>
     );

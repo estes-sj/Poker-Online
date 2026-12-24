@@ -306,7 +306,6 @@ export function AdminRoomManager({ roomCreationPolicy }: AdminRoomManagerProps) 
                 <div className="ui-panel__body admin-room-manager__content">
                     <div className="admin-room-manager__toolbar">
                         <div className="admin-room-manager__toolbar-copy">
-                            <p>Signed in as {session.account.username}.</p>
                             <p>{selectedLiveCount} live room{selectedLiveCount === 1 ? "" : "s"} selected.</p>
                         </div>
                         <div className="action-row admin-room-manager__toolbar-actions">
@@ -316,7 +315,7 @@ export function AdminRoomManager({ roomCreationPolicy }: AdminRoomManagerProps) 
                         </div>
                     </div>
 
-                    <div className="admin-room-manager__bulk-actions">
+                    <div className="admin-room-manager__bulk-actions" hidden={selectedLiveCount === 0}>
                         <label className="control-field admin-room-manager__expiration-field" htmlFor="admin-room-expiration-hours">
                             <span className="control-field__label">Idle auto-expiration (hours)</span>
                             <input

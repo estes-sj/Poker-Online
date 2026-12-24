@@ -27,6 +27,7 @@ test("opens a table from the home page and finds it in the list", async ({ openA
   const page = await openAs(host, "/");
   const name = `Friday ${uniqueName("")}`;
   await page.getByLabel("Table name").fill(name);
+  await page.getByText("More options").click();
   await page.getByLabel("Custom blind schedule").click();
   await page.getByLabel("Level 1 big blind").fill("5");
   await page.getByRole("button", { name: "Open table" }).click();
@@ -38,10 +39,16 @@ test("opens a table from the home page and finds it in the list", async ({ openA
 
   await expect(page.getByLabel("Table name")).toHaveValue(name);
 
+  await page.reload();
+  await page.getByRole("button", { name: "Same as last time" }).click();
+  await expect(page.getByLabel("Table name")).toHaveValue(name);
+  await page.getByText("More options").click();
+  await expect(page.getByLabel("Level 1 big blind")).toHaveValue("30");
+
   await page.goto("/rooms");
   await page.getByRole("link", { name }).click();
   await expect(page.locator(".table-center")).toBeVisible();
-  await expect(page.getByText("Waiting for players")).toBeVisible();
+  await expect(page.getByText("Mark ready and start a hand when the table is set.")).toBeVisible();
 });
 
 test("two people sit down, play a hand to showdown and chat", async ({ openAs }) => {
@@ -57,14 +64,14 @@ test("two people sit down, play a hand to showdown and chat", async ({ openAs })
   await sit(hostPage, 1, "Sit down");
   await sit(playerPage, 3, "Send request");
   await playerPage.getByRole("dialog", { name: "Seat request sent" }).getByRole("button").last().click();
-  await hostPage.getByRole("dialog", { name: "Seat approval request" }).getByRole("button", { name: "Yes" }).click();
+  await hostPage.getByRole("button", { name: "Let in" }).click();
 
   for (const page of [hostPage, playerPage]) {
     await page.locator(".table-center").getByRole("button", { name: "Ready" }).click();
   }
 
   await hostPage.locator(".table-center").getByRole("button", { name: "Start hand" }).click();
-  await expect(playerPage.getByText(/Hand 1 · Preflop/i)).toBeVisible();
+  await expect(pot(playerPage)).toHaveText("Pot 30");
 
   // Each player sees two cards of their own and none of the other player's.
   const views = await Promise.all([host, player].map((session) => game(`/rooms/${slug}`, session.token)));
@@ -137,6 +144,54 @@ test("raises with the bet controls", async ({ openAs }) => {
   await expect(actionButton(page, "raise")).toBeHidden();
 });
 
+test("a double tap on Let in admits one player, not the next one too", async ({ openAs }) => {
+  const [host, ...guests] = [await register(), await register(), await register()];
+  const slug = await createRoom(host!);
+  await seatPlayers(slug, [host!]);
+
+  for (const [index, guest] of guests.entries()) {
+    await game(`/rooms/${slug}/seat`, guest.token, { displayName: guest.account.username, seatIndex: index + 1 });
+  }
+
+  const page = await openAs(host!, `/rooms/${slug}`);
+  await expect(page.getByText("1 more waiting")).toBeVisible();
+  const button = page.getByRole("button", { name: "Let in" });
+  await button.click({ trial: true });
+  const box = (await button.boundingBox())!;
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2, { delay: 30 });
+  await page.waitForTimeout(600);
+  expect((await game(`/rooms/${slug}`, host!.token)).pendingSeatRequests).toHaveLength(1);
+  await button.click();
+  await expect.poll(async () => (await game(`/rooms/${slug}`, host!.token)).players.length).toBe(3);
+});
+
+test("raises by the size of the pot", async ({ openAs }) => {
+  const players = [await register(), await register()];
+  const slug = await createRoom(players[0]!);
+  await seatPlayers(slug, players);
+  const { currentHand } = await game(`/rooms/${slug}/start`, players[0]!.token, {});
+  const actor = players.find((player) => player.account.id === currentHand.actorAccountId)!;
+  const page = await openAs(actor, `/rooms/${slug}`);
+
+  await actionButton(page, "raise").click();
+  await page.getByRole("button", { name: "Pot", exact: true }).click();
+  // Blinds of 10 and 20: call 10 into a pot of 40, then raise by 40.
+  await page.getByRole("button", { name: "Raise to 60" }).click();
+  await expect.poll(async () => (await game(`/rooms/${slug}`, actor.token)).currentHand.currentBet).toBe(60);
+});
+
+test("muting the table lasts through a reload", async ({ openAs }) => {
+  const host = await register();
+  const slug = await createRoom(host);
+  const page = await openAs(host, `/rooms/${slug}`);
+  await page.locator(".table-menu-cluster__button--sound").click();
+  await page.getByRole("button", { name: "Mute all" }).click();
+  await page.reload();
+  await page.locator(".table-menu-cluster__button--sound").click();
+  await expect(page.getByLabel("Your turn")).toHaveValue("0");
+  await expect(page.getByRole("button", { name: "Turn sound on" })).toBeVisible();
+});
+
 test("mashing a button sends one move, never two", async ({ openAs, expectedErrors }) => {
   expectedErrors.push(/400/);
   const players = [await register(), await register()];
@@ -152,6 +207,7 @@ test("mashing a button sends one move, never two", async ({ openAs, expectedErro
   // Tap where the button is, as fast as the browser allows, even as the layout under the finger changes.
   const box = (await button.boundingBox())!;
   await Promise.all(Array.from({ length: 12 }, () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)));
+  await expect(pot(page)).toHaveText("Pot 40");
   await page.waitForTimeout(500);
   const after = await game(`/rooms/${slug}`, first!.token);
   const moves = after.currentHand.actions.filter((action: any) => action.actorAccountId === first!.account.id && action.type === "call");

@@ -1,0 +1,792 @@
+/*
+ * Table look: turn signal, seat cards, action buttons, phone layouts, seat requests and chip motion.
+ * Loads after the other room stylesheets. The html[lang] prefix outranks their !important rules.
+ */
+
+.chip-slide {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: #eaffba;
+  box-shadow: 0 0 0.3em #286543, 0 0 1.5em #e4fd14 inset;
+  color: #000;
+  font: 800 0.62rem/1 var(--font-sans), sans-serif;
+}
+
+/* Table: board */
+.table-center__board .playing-card--face-down .playing-card__face--back {
+  border: 1.5px dashed rgba(245, 240, 223, 0.2) !important;
+  background: rgba(0, 0, 0, 0.08) !important;
+  box-shadow: none !important;
+}
+
+.table-center__board .playing-card--face-down .playing-card__back-pattern {
+  display: none !important;
+}
+
+.table-center__status--you {
+  color: #fff !important;
+  font-weight: 700;
+  font-size: 1.05rem !important;
+}
+
+.table-center__label {
+  color: rgba(245, 240, 223, 0.6) !important;
+}
+
+/* Table: seats */
+html[lang] .table-seat--folded .table-seat__cards:not(.table-seat__cards--revealed) {
+  opacity: 0 !important;
+  translate: 0 -14px;
+  transition: opacity 0.28s, translate 0.28s;
+}
+
+html[lang] .table-seat--hero.table-seat--folded .table-seat__cards {
+  opacity: 0.45 !important;
+  translate: none;
+}
+
+html[lang] .table-seat--folded .table-seat__bubble--fold {
+  animation: fold-note 1.6s forwards;
+}
+
+@keyframes fold-note {
+  60% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+html[lang] .table-seat--active .table-seat__media {
+  box-shadow: 0 0 0 3px #fff !important;
+}
+
+.table-seat__clock {
+  position: absolute;
+  right: 0.5rem;
+  top: 50%;
+  translate: 0 -50%;
+  color: #111;
+  font-size: 1.35rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.table-seat__clock--low {
+  color: #c22b2b;
+}
+
+html[lang] .table-seat__turn-bar {
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  height: 4px !important;
+  z-index: 4 !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__cards .playing-card--seat,
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__cards--revealed .playing-card--seat {
+  width: 46px !important;
+  height: 64px !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__cards {
+  top: -1.3rem !important;
+  left: 5.5rem !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__cards .playing-card + .playing-card {
+  margin-left: -12px;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable.table-seat--hero .table-seat__cards .playing-card--seat {
+  width: 62px !important;
+  height: 88px !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable.table-seat--hero .table-seat__cards {
+  top: -3.1rem !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable.table-seat--hero .table-seat__hero-hand {
+  top: 0.7rem;
+  right: 0;
+  font-size: 0.62rem;
+  min-height: 1.3rem;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__stats {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable:hover .table-seat__stats {
+  opacity: 1;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--active .table-seat__stats,
+.room-shell--play:not(.room-shell--phone) .table-seat--active .table-seat__markers {
+  display: none;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__footer {
+  position: static;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__state {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.3rem;
+  font-size: 0.62rem !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__chips,
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__bubble--live {
+  font-size: 0.8rem;
+  min-height: 1.4rem;
+  animation: chip-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+@keyframes chip-in {
+  from {
+    scale: 0.6;
+    opacity: 0;
+  }
+}
+
+.room-shell--play:not(.room-shell--phone) .table-hero-stats-bar__item--stack {
+  display: none;
+}
+
+/* Header */
+.table-status-rack__request {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 7px 7px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(118, 238, 165, 0.32);
+  background: rgba(15, 40, 28, 0.94);
+  color: #e8f5ec;
+  font-size: 0.8rem;
+  animation: request-in 0.4s;
+}
+
+.table-status-rack__request strong {
+  display: block;
+  font-weight: 700;
+}
+
+.table-sound-row {
+  display: grid !important;
+  gap: 4px;
+}
+
+.table-sound-row small {
+  display: block;
+  opacity: 0.6;
+  font-size: 0.72rem;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.table-sound-row input {
+  width: 100%;
+  accent-color: #63b978;
+}
+
+/* Action buttons: Fold, Check or Call, Raise always sit in the same three places */
+html[lang] .table-action-panel .action-buttons:not(.raise-controller-form *) {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  width: 100%;
+  justify-content: stretch;
+}
+
+html[lang] .table-action-panel .action-buttons:not(.raise-controller-form *) .action-button {
+  grid-row: 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+html[lang] .table-action-panel .action-buttons .fold {
+  grid-column: 1 !important;
+}
+
+html[lang] .table-action-panel .action-buttons .check,
+html[lang] .table-action-panel .action-buttons .call {
+  grid-column: 2 !important;
+}
+
+html[lang] .table-action-panel .action-buttons .raise {
+  grid-column: 3 !important;
+}
+
+html[lang] .table-action-panel .action-buttons:has(.raise) .bet:not(input),
+html[lang] .table-action-panel .action-buttons:has(.call) .check {
+  display: none !important;
+}
+
+html[lang] .table-action-panel .action-button {
+  transition: transform 0.08s, filter 0.12s !important;
+}
+
+html[lang] .table-action-panel .action-button:active {
+  transform: translateY(2px);
+  filter: brightness(1.15);
+}
+
+html[lang] .low .action-button {
+  opacity: 0.5;
+}
+
+html[lang] .low .table-action-panel__button--queued {
+  opacity: 1;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-action-panel--inline {
+  width: 392px;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-action-panel .raise-controller-form {
+  width: 392px;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.room-shell--play:not(.room-shell--phone) .raise-controller-form .action-buttons {
+  width: 100% !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .raise-controller-form .action-buttons .bet {
+  flex: 2 1 0 !important;
+}
+
+html[lang] .default-bet-buttons {
+  display: grid !important;
+  grid-template-columns: repeat(5, 1fr);
+}
+
+html[lang] .table-action-panel__preset-button {
+  min-height: 36px;
+  padding: 0 !important;
+  font-size: 0.72rem !important;
+  white-space: nowrap;
+}
+
+/* Phone, both ways round */
+html[lang] .room-shell--phone .table-hero-stats-bar {
+  display: none !important;
+}
+
+html[lang] .room-shell--phone .table-seat__state {
+  display: none !important;
+}
+
+html[lang] .room-shell--phone .table-seat__clock {
+  right: 5px;
+  font-size: 15px;
+}
+
+html[lang] .room-shell--phone .table-seat--active .table-seat__markers {
+  display: none !important;
+}
+
+html[lang] .room-shell--phone .table-seat--focusable .table-seat__cards {
+  top: -22px !important;
+}
+
+html[lang] .room-shell--phone .table-seat--focusable.table-seat--hero .table-seat__cards {
+  top: -44px !important;
+  left: 26px !important;
+}
+
+html[lang] .room-shell--phone .table-seat--focusable.table-seat--hero .table-seat__cards .playing-card--seat {
+  width: 46px !important;
+  height: 64px !important;
+}
+
+html[lang] .room-shell--phone .table-seat--focusable.table-seat--hero .table-seat__cards .playing-card__rank {
+  font-size: 21px !important;
+}
+
+html[lang] .room-shell--phone .table-seat--focusable.table-seat--hero .table-seat__cards .playing-card__pip {
+  font-size: 24px !important;
+}
+
+html[lang] .room-shell--phone .table-action-panel .button-1.action-button {
+  min-height: 48px !important;
+  font-size: 14px !important;
+  border-radius: 10px !important;
+}
+
+html[lang] .room-shell--phone .table-action-panel__queue-row > .button-1.action-button {
+  min-height: 34px !important;
+  font-size: 12px !important;
+}
+
+html[lang] .room-shell--phone .table-chat-mobile-dock__button {
+  min-height: 38px !important;
+  font-size: 12px !important;
+  letter-spacing: 0.02em !important;
+  border-radius: 8px !important;
+}
+
+html[lang] .room-shell--phone .table-status-rack__request {
+  flex-basis: auto;
+  font-size: 12px;
+  padding: 5px 5px 5px 10px;
+  order: 5;
+}
+
+@media (orientation: portrait) {
+  html[lang] .room-shell--phone .table-center {
+    top: 53.5% !important;
+  }
+
+  html[lang] .room-shell--phone .playing-card--board {
+    width: 50px !important;
+    height: 70px !important;
+  }
+
+  html[lang] .room-shell--phone .table-command-deck {
+    bottom: 54px !important;
+    padding: 0 8px !important;
+  }
+
+  html[lang] .room-shell--phone .table-chat-mobile-dock {
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+
+  html[lang] .room-shell--phone .table-chat-mobile-dock__button {
+    width: 100%;
+    margin: 0 !important;
+  }
+
+  html[lang] .room-shell--phone .table-action-panel__queue-row {
+    display: flex !important;
+    justify-content: center;
+  }
+
+  html[lang] .room-shell--phone .table-action-panel__queue-row > .action-button {
+    width: auto !important;
+    padding: 0 18px !important;
+  }
+}
+
+@media (orientation: landscape) {
+  html[lang] .room-shell--phone .table-center {
+    left: 40% !important;
+    top: 51% !important;
+    width: 46% !important;
+    gap: 3px !important;
+  }
+
+  html[lang] .room-shell--phone .table-center__label {
+    display: none;
+  }
+
+  html[lang] .room-shell--phone .table-felt > .table-status-rack {
+    width: 146px !important;
+    max-width: 146px !important;
+    right: 8px !important;
+  }
+
+  html[lang] .room-shell--phone .table-status-rack__blind-line {
+    flex-wrap: wrap !important;
+  }
+
+  html[lang] .room-shell--phone .table-menu-cluster {
+    width: 200px !important;
+    grid-template-columns: repeat(4, 1fr) !important;
+  }
+
+  html[lang] .room-shell--phone .table-command-deck {
+    left: auto !important;
+    right: 8px !important;
+    width: 146px !important;
+    bottom: 88px !important;
+    padding: 0 !important;
+  }
+
+  html[lang] .room-shell--phone .table-action-panel .action-buttons:not(.raise-controller-form *) {
+    grid-template-columns: 1fr !important;
+  }
+
+  html[lang] .room-shell--phone .table-action-panel .action-buttons:not(.raise-controller-form *) .action-button {
+    grid-column: 1 !important;
+    min-height: 44px !important;
+  }
+
+  html[lang] .room-shell--phone .action-buttons:not(.raise-controller-form *) .raise {
+    grid-row: 1 !important;
+  }
+
+  html[lang] .room-shell--phone .action-buttons:not(.raise-controller-form *) :is(.check,.call,.bet) {
+    grid-row: 2 !important;
+  }
+
+  html[lang] .room-shell--phone .action-buttons:not(.raise-controller-form *) .fold {
+    grid-row: 3 !important;
+  }
+
+  html[lang] .room-shell--phone .table-action-panel__queue-row {
+    display: block !important;
+  }
+
+  html[lang] .room-shell--phone .table-chat-floater {
+    left: auto !important;
+    right: 8px !important;
+    width: 146px !important;
+  }
+
+  html[lang] .room-shell--phone .table-chat-mobile-dock {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  html[lang] .room-shell--phone .table-chat-mobile-dock__button {
+    width: 100%;
+    margin: 0 !important;
+    min-height: 34px !important;
+  }
+
+  html[lang] .room-shell--phone .raise-controller-form {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 330px !important;
+  }
+}
+
+.room-shell--play:not(.room-shell--phone) .table-menu-cluster {
+  width: 108px;
+  grid-template-columns: 54px 54px;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-menu-cluster__button {
+  border-top-width: 1px;
+  margin: -1px 0 0 -1px;
+  font-size: 0.56rem;
+  letter-spacing: 0.06em;
+  color: #b8b8b8;
+}
+
+html[lang] .room-shell--phone .table-center__label {
+  display: none !important;
+}
+
+html[lang] .room-shell--phone .table-seat__footer {
+  position: static !important;
+  display: contents !important;
+}
+
+html[lang] .room-shell--phone .table-seat__footer > :not(.table-seat__clock) {
+  display: none !important;
+}
+
+html[lang] .room-shell--phone .table-seat--hero .table-seat__hero-hand {
+  left: calc(100% + 8px) !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: 8px !important;
+  font-size: 10px !important;
+  white-space: nowrap;
+}
+
+html[lang] .room-shell--phone .raise-controller-form .action-buttons {
+  display: grid !important;
+  grid-template-columns: 2fr 1fr !important;
+  gap: 8px !important;
+}
+
+html[lang] .raise-controller-form input[type=submit] {
+  font-family: inherit !important;
+  white-space: nowrap !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable .table-seat__bubble--winner {
+  top: -2.9rem;
+  left: 5.4rem;
+  right: 0;
+  border-radius: 0.4rem;
+  background: #fff;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--hero .table-seat__bubble--winner {
+  top: -4.9rem !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat--focusable.table-seat--media-below .table-seat__bubble--winner {
+  top: auto !important;
+  bottom: -1.7rem !important;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-seat__equity {
+  left: calc(100% + 6px) !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: 0 !important;
+}
+
+.table-status-rack__request {
+  order: 5;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-status-rack__request {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 206px;
+  padding: 10px 12px 12px;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-status-rack__request span {
+  grid-column: 1/-1;
+  display: grid;
+}
+
+html[lang] .room-shell--phone .table-seat__bubble--winner {
+  top: -30px !important;
+  left: 0 !important;
+  right: 0 !important;
+  border-radius: 6px !important;
+  background: #fff !important;
+}
+
+html[lang] .room-shell--phone .table-seat--hero .table-seat__bubble--winner {
+  top: -72px !important;
+}
+
+html[lang] .room-shell--phone .table-seat--hero .table-seat__bubble--live {
+  left: auto !important;
+  right: calc(100% + 8px) !important;
+  top: auto !important;
+  bottom: 4px !important;
+}
+
+html[lang] .room-shell--phone .table-seat__clock {
+  top: 9px;
+  font-size: 13px;
+}
+
+@media (orientation: portrait) {
+  html[lang] .room-shell--phone .table-center {
+    top: 47.6% !important;
+    transform: translate(-50%, 0) !important;
+  }
+}
+
+.room-shell--play:not(.room-shell--phone) .table-status-rack__request {
+  padding: 6px 8px 8px;
+  gap: 5px;
+  width: 190px;
+  line-height: 1.25;
+}
+
+.room-shell--play:not(.room-shell--phone) .table-status-rack__request .table-status-rack__control {
+  min-height: 26px !important;
+}
+
+html[lang] .room-shell--phone .table-seat--hero .table-seat__reaction-toggle {
+  translate: -20px 0;
+}
+
+@media (orientation: landscape) {
+  html[lang] .room-shell--phone .table-center {
+    top: 54% !important;
+  }
+
+  html[lang] .room-shell--phone .table-center__status--you {
+    display: none;
+  }
+}
+
+html[lang] .room-shell--phone .table-center__status:not(.table-center__status--you) {
+  padding-left: 34px;
+}
+
+.table-status-rack__control--primary {
+  border-color: rgba(118, 238, 165, 0.5);
+  background: #1f6b43;
+  color: #fff;
+}
+
+/* The next request takes the same place, so a double tap must not answer it too. */
+@keyframes request-in {
+  from {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  99% {
+    pointer-events: none;
+  }
+}
+
+.table-action-panel__amount {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+html[lang] .table-action-panel__amount .control-input {
+  width: 76px;
+  min-height: 34px;
+  padding: 0 6px;
+  font-size: 16px;
+  text-align: right;
+}
+
+html[lang] .table-action-panel__slider-controls {
+  grid-template-columns: auto minmax(0, 1fr) auto auto !important;
+}
+
+/* A waiting request must stay tappable where a narrow window puts a seat next to it. */
+.room-shell--play .table-status-rack:has(.table-status-rack__request) {
+  z-index: 20;
+}
+
+@media (max-width: 1100px) {
+  .room-shell--play:not(.room-shell--phone) .table-action-panel--inline,
+  .room-shell--play:not(.room-shell--phone) .table-action-panel .raise-controller-form {
+    width: 336px;
+  }
+
+  .room-shell--play:not(.room-shell--phone) .table-seat--focusable:not(.table-seat--open) .table-seat__content .table-seat__identity {
+    padding-right: 2.4rem;
+  }
+}
+
+/* Long names stop before the seconds or the tag beside them. */
+html[lang] .room-shell--phone .table-seat--focusable:is(.table-seat--active, .table-seat--hero) .table-seat__identity strong {
+  max-width: calc(100% - 26px) !important;
+}
+
+/* Your own bet sits left of your cards, never on them. */
+html[lang] .room-shell--phone .table-seat--focusable.table-seat--hero.table-seat--media-above :is(.table-seat__bubble--live, .table-seat__chips) {
+  left: auto !important;
+  right: calc(100% - 14px) !important;
+  top: auto !important;
+  bottom: calc(100% + 22px) !important;
+}
+
+/* Bets of the top row stay readable where the row below comes close. */
+html[lang] .room-shell--phone .table-seat--media-below {
+  z-index: 10 !important;
+}
+
+@media (orientation: portrait) {
+  /* Fits between the two lowest seats. */
+  html[lang] .room-shell--phone .table-center__action {
+    padding: 0 12px !important;
+    font-size: 13px !important;
+  }
+
+  /* "Check or Fold" takes the free third place, so it never covers your chips. */
+  html[lang] .room-shell--phone .table-action-panel__idle-stack:has(.table-action-panel__queue-row):not(:has(.raise)) {
+    position: relative;
+  }
+
+  html[lang] .room-shell--phone .table-action-panel__idle-stack:not(:has(.raise)) .table-action-panel__queue-row {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: calc((100% - 16px) / 3) !important;
+    z-index: 1;
+  }
+
+  html[lang] .room-shell--phone .table-action-panel__idle-stack:not(:has(.raise)) .table-action-panel__queue-row > .button-1.action-button {
+    width: 100% !important;
+    min-height: 48px !important;
+    padding: 0 6px !important;
+  }
+}
+
+@media (orientation: portrait) and (max-height: 700px) {
+  html[lang] .room-shell--phone .table-center__status--you {
+    display: none;
+  }
+}
+
+@media (orientation: landscape) {
+  /* The request has to fit between the header and the action buttons. */
+  html[lang] .room-shell--phone .table-status-rack:has(.table-status-rack__request) {
+    z-index: auto;
+  }
+
+  html[lang] .room-shell--phone .table-status-rack:has(.table-status-rack__request) .table-status-rack__badges {
+    display: none !important;
+  }
+
+  html[lang] .room-shell--phone .table-status-rack__request {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 5px 8px 6px;
+    line-height: 1.2;
+  }
+
+  html[lang] .room-shell--phone .table-status-rack__request span {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  html[lang] .room-shell--phone .table-status-rack__request strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* Between hands the column between the side seats is empty, so Ready and Start hand go there and never cover a seat. */
+@media (orientation: portrait) {
+  html[lang] .room-shell--phone .table-center__actions {
+    position: absolute;
+    bottom: calc(100% + 16px);
+    left: 50%;
+    translate: -50% 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 118px;
+  }
+
+  /* During a hand that column holds bets, and the place of the action buttons is free. */
+  html[lang] .room-shell--phone .table-center__actions--during-hand {
+    top: calc(52.4dvh - 106px);
+    bottom: auto;
+  }
+
+  html[lang] .room-shell--phone .table-center__action {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  html[lang] .room-shell--phone .table-center__status:not(.table-center__status--you) {
+    width: 122px !important;
+    max-width: 122px !important;
+    margin-inline: auto;
+    padding-left: 0;
+  }
+}
+
+@media (orientation: landscape) {
+  html[lang] .room-shell--phone .table-center__action {
+    min-height: 34px !important;
+  }
+}

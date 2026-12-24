@@ -339,6 +339,13 @@ export interface PublicRoomSummary {
   guestsAllowed: boolean;
 }
 
+/** What one player has at one table. The stack is null when they are not sitting there. */
+export interface MyRoomSummary {
+  slug: string;
+  stack: number | null;
+  netResult: number;
+}
+
 export interface AutoExpiringRoom {
   roomId: string;
   slug: string;
@@ -634,6 +641,7 @@ export interface RoomRegistry {
   listClubs(): Promise<ClubSummary[]>;
   getClubBySlug(slug: string): Promise<ClubDetails | null>;
   listPublicRooms(): Promise<PublicRoomSummary[]>;
+  listMyRooms(accountId: string): Promise<MyRoomSummary[]>;
   seatPlayer(input: SeatPlayerRequest): Promise<RoomSnapshot>;
   seatBot(input: SeatBotRequest): Promise<RoomSnapshot>;
   setReady(input: PlayerReadyRequest): Promise<RoomSnapshot>;

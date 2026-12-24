@@ -21,7 +21,7 @@ node scripts/dev-table/autoplay.mjs /tmp/seed.json 1800 &
 CHROMIUM_PATH=/path/to/chrome node scripts/dev-table/shoot.mjs /tmp/seed.json /tmp/shots 12 2500
 ```
 
-`shoot.mjs` needs `playwright-core` installed outside the repo (`PLAYWRIGHT_DIR`, default `~/.cache/poker-shot`). It signs in by writing the session to localStorage, dismisses the phone-layout notice and hides the Next.js dev badge. Pass width and height as extra arguments for other devices (for example `375 667`).
+`shoot.mjs` needs `playwright-core` installed outside the repo (`PLAYWRIGHT_DIR`, default `~/.cache/poker-shot`). It signs in by writing the session to localStorage and hides the Next.js dev badge. Pass width and height as extra arguments for other devices (for example `375 667`).
 
 `media-check.mjs` taps Cam and then Mic on the phone dock, using Chromium's fake camera and microphone against the dev LiveKit (:17880). It checks that each tap turns its device on. Run it on a `NO_START=1` seed.
 

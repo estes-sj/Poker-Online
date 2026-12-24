@@ -20,6 +20,19 @@ const feature = (text: string): ChangeItem => ({ kind: "feature", text });
 
 export const CHANGES: ChangeDay[] = [
     {
+        day: "2026-12-23",
+        items: [
+            feature("The table shows one clear turn signal: the active player's nameplate turns white and holds the clock."),
+            feature("Bets slide into the pot, the pot slides to the winner, and cards are dealt from the middle."),
+            feature("Raise buttons for half pot, three quarters, pot and all in. Fold, Call and Raise always stay in the same place."),
+            feature("A Sound menu with a volume for cards and chips, your turn, and chat. Other players' moves are quieter."),
+            feature("Phones get bigger cards and buttons, and turning the phone sideways moves the buttons to the right edge."),
+            feature("Seat and rebuy requests show at the top of the table instead of covering the game."),
+            feature("The home page starts with the live table. Guests can type a name and play."),
+            feature("The tables page shows free seats and what you won or lost, and club pages show each player's last games."),
+        ],
+    },
+    {
         day: "2026-11-21",
         items: [
             feature("Hosts can wash a stuck hand from the admin menu. Everyone gets back exactly what they put in, and the next hand starts."),

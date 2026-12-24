@@ -1,15 +1,14 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
     isConfiguredRoomCreationAdmin,
-    readStoredBrowserSession,
-    type BrowserSessionState,
 } from "../lib/browser-session";
 import type { GuestMode } from "../lib/guest-policy";
 import { buildBrowserHttpUrl, getBrowserGameHttpBaseUrl } from "../lib/public-service-urls";
 import { submitForm } from "../lib/submit-form";
+import { useBrowserSession } from "../lib/use-browser-session";
 import { AccountCard } from "./account-card";
 
 interface ControlDeskProps {
@@ -38,6 +37,8 @@ interface BlindLevelDraftValidation {
     durationMinutes?: string;
 }
 
+const LAST_TABLE_STORAGE_KEY = "river-club-last-table";
+
 const DEFAULT_BLIND_LEVELS: Array<{ smallBlind: number; bigBlind: number; durationMinutes: number }> = [
     { smallBlind: 10, bigBlind: 20, durationMinutes: 15 },
     { smallBlind: 20, bigBlind: 40, durationMinutes: 15 },
@@ -54,7 +55,9 @@ const DEFAULT_BLIND_LEVELS: Array<{ smallBlind: number; bigBlind: number; durati
 ];
 
 export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps) {
-    const [session, setSession] = useState<BrowserSessionState | null>(null);
+    const session = useBrowserSession();
+    const formRef = useRef<HTMLFormElement>(null);
+    const [lastTable, setLastTable] = useState<LastTable | null>(null);
     const [roomError, setRoomError] = useState<string | null>(null);
     const [clubsError, setClubsError] = useState<string | null>(null);
     const [roomLink, setRoomLink] = useState<string | null>(null);
@@ -66,11 +69,7 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
     const [blindScheduleValidation, setBlindScheduleValidation] = useState<BlindLevelDraftValidation[]>(() => buildEmptyBlindLevelDraftValidations(DEFAULT_BLIND_LEVELS.length));
 
     useEffect(() => {
-        const storedSession = readStoredBrowserSession();
-
-        if (storedSession) {
-            setSession(storedSession);
-        }
+        setLastTable(readLastTable());
     }, []);
 
     async function handleCreateRoom(formData: FormData) {
@@ -133,6 +132,7 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
 
             const link = `/rooms/${payload.slug}`;
             setRoomLink(link);
+            setLastTable(saveLastTable(formData, useBlindSchedule ? blindLevels : null));
         } catch (error) {
             setRoomError(error instanceof Error ? error.message : "Unable to create room.");
         } finally {
@@ -148,6 +148,23 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
 
     function updateBlindLevel(index: number, field: keyof BlindLevelDraft, value: string) {
         applyBlindLevels(blindLevels.map((level, levelIndex) => levelIndex === index ? { ...level, [field]: value } : level));
+    }
+
+    function fillInLastTable() {
+        if (!lastTable) {
+            return;
+        }
+
+        for (const field of formRef.current?.elements ?? []) {
+            if (field instanceof HTMLInputElement && field.type === "checkbox" && field.name) {
+                field.checked = lastTable.fields[field.name] === "on";
+            } else if ((field instanceof HTMLInputElement || field instanceof HTMLSelectElement) && field.name && field.type !== "password") {
+                field.value = lastTable.fields[field.name] ?? field.value;
+            }
+        }
+
+        setUseBlindSchedule(lastTable.blindLevels !== null);
+        applyBlindLevels(lastTable.blindLevels ?? buildDefaultBlindLevelDrafts());
     }
 
     function addBlindLevel() {
@@ -218,10 +235,7 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
         <>
             <AccountCard
                 session={session}
-                onSessionChange={(nextSession) => {
-                    setSession(nextSession);
-                    setRoomLink(null);
-                }}
+                onSessionChange={() => setRoomLink(null)}
                 canManageRooms={canManageRooms}
                 guestMode={guestMode}
             />
@@ -232,6 +246,11 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
                         <h2>Open a table</h2>
                         <p>Pick the basics now. Blinds, timers, and seats can still be changed from the table.</p>
                     </div>
+                    {canCreateRooms && lastTable ? (
+                        <button className="button button--secondary button--small" type="button" onClick={fillInLastTable} disabled={isLoadingClubs}>
+                            Same as last time
+                        </button>
+                    ) : null}
                 </header>
 
                 {!canCreateRooms ? (
@@ -241,7 +260,7 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
                             : roomCreationNotice ?? "Sign in to open a table."}
                     </p>
                 ) : (
-                    <form className="form" onSubmit={submitForm(handleCreateRoom)}>
+                    <form className="form" ref={formRef} onSubmit={submitForm(handleCreateRoom)}>
                         <div className="form-grid form-grid--3">
                             <Field className="form-grid__span-2" htmlFor="room-name" label="Table name">
                                 <input className="control-input" id="room-name" type="text" name="roomName" placeholder="Friday cash game" required />
@@ -266,142 +285,146 @@ export function ControlDesk({ roomCreationPolicy, guestMode }: ControlDeskProps)
                         </div>
                         {clubsError ? <p className="form-error">{clubsError}</p> : null}
 
-                        <div className="toggle-list">
-                            <Toggle
-                                id="auto-start-next-hand"
-                                name="autoStartNextHand"
-                                label="Auto-deal next hand"
-                                hint="Deal again automatically after the showdown finishes."
-                            >
-                                <label className="toggle-row__inline" htmlFor="auto-start-delay-seconds">
-                                    <span>Delay</span>
-                                    <input className="control-input control-input--compact" id="auto-start-delay-seconds" type="number" name="autoStartDelaySeconds" defaultValue={8} min={0} required />
-                                    <span>sec</span>
-                                </label>
-                            </Toggle>
-                            <Toggle
-                                id="run-it-twice-enabled"
-                                name="runItTwiceEnabled"
-                                label="Run it twice"
-                                hint="Offer a vote to run the board twice on all-in showdowns."
-                                defaultChecked
-                            />
-                            <Toggle
-                                id="public-room-listing"
-                                name="isPubliclyListed"
-                                label="List on the tables page"
-                                hint="When off, only people with the link can find the table."
-                                defaultChecked
-                            />
-                            {guestMode === "per-room" ? (
+                        {/* A closed section would hide what the browser wants fixed. */}
+                        <details className="more-options" onInvalidCapture={(event) => { event.currentTarget.open = true; }}>
+                            <summary>More options</summary>
+                            <div className="toggle-list">
                                 <Toggle
-                                    id="allow-guests"
-                                    name="allowGuests"
-                                    label="Allow guests"
-                                    hint="Players can join without creating an account."
+                                    id="auto-start-next-hand"
+                                    name="autoStartNextHand"
+                                    label="Auto-deal next hand"
+                                    hint="Deal again automatically after the showdown finishes."
+                                >
+                                    <label className="toggle-row__inline" htmlFor="auto-start-delay-seconds">
+                                        <span>Delay</span>
+                                        <input className="control-input control-input--compact" id="auto-start-delay-seconds" type="number" name="autoStartDelaySeconds" defaultValue={8} min={0} required />
+                                        <span>sec</span>
+                                    </label>
+                                </Toggle>
+                                <Toggle
+                                    id="run-it-twice-enabled"
+                                    name="runItTwiceEnabled"
+                                    label="Run it twice"
+                                    hint="Offer a vote to run the board twice on all-in showdowns."
+                                    defaultChecked
                                 />
-                            ) : null}
-                            <Toggle
-                                id="use-blind-schedule"
-                                label="Custom blind schedule"
-                                hint="Replace the default blind levels for this table."
-                                checked={useBlindSchedule}
-                                onChange={(checked) => {
-                                    setUseBlindSchedule(checked);
-                                    setBlindScheduleValidation(buildEmptyBlindLevelDraftValidations(blindLevels.length));
-                                    setRoomError(null);
-                                }}
-                            />
-                        </div>
-
-                        {useBlindSchedule ? (
-                            <div className="blind-schedule">
-                                <div className="blind-schedule__toolbar">
-                                    <p>Each level starts when the previous one ends.</p>
-                                    <button className="button button--secondary button--small" type="button" onClick={addBlindLevel}>
-                                        Add level
-                                    </button>
-                                </div>
-                                <div className="data-table-wrap">
-                                    <table className="data-table data-table--compact">
-                                        <thead>
-                                            <tr>
-                                                <th scope="col">Level</th>
-                                                <th scope="col">Starts</th>
-                                                <th scope="col">Small blind</th>
-                                                <th scope="col">Big blind</th>
-                                                <th scope="col">Minutes</th>
-                                                <th scope="col"><span className="visually-hidden">Remove</span></th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {blindLevels.map((level, index) => {
-                                                const offsetLabel = formatBlindScheduleOffset(getBlindScheduleOffsetMinutes(blindLevels, index));
-                                                const rowValidation = blindScheduleValidation[index] ?? {};
-
-                                                return (
-                                                    <tr key={index}>
-                                                        <td className="data-table__muted">{index + 1}</td>
-                                                        <td className="data-table__muted">{offsetLabel}</td>
-                                                        <td>
-                                                            <input
-                                                                className="control-input control-input--compact"
-                                                                type="number"
-                                                                min={1}
-                                                                step={1}
-                                                                value={level.smallBlind}
-                                                                onChange={(event) => updateBlindLevel(index, "smallBlind", event.target.value)}
-                                                                aria-label={`Level ${index + 1} small blind`}
-                                                                aria-invalid={rowValidation.smallBlind ? true : undefined}
-                                                            />
-                                                            {rowValidation.smallBlind ? <p className="form-error">{rowValidation.smallBlind}</p> : null}
-                                                        </td>
-                                                        <td>
-                                                            <input
-                                                                className="control-input control-input--compact"
-                                                                type="number"
-                                                                min={1}
-                                                                step={1}
-                                                                value={level.bigBlind}
-                                                                onChange={(event) => updateBlindLevel(index, "bigBlind", event.target.value)}
-                                                                aria-label={`Level ${index + 1} big blind`}
-                                                                aria-invalid={rowValidation.bigBlind ? true : undefined}
-                                                            />
-                                                            {rowValidation.bigBlind ? <p className="form-error">{rowValidation.bigBlind}</p> : null}
-                                                        </td>
-                                                        <td>
-                                                            <input
-                                                                className="control-input control-input--compact"
-                                                                type="number"
-                                                                min={1}
-                                                                step={1}
-                                                                value={level.durationMinutes}
-                                                                onChange={(event) => updateBlindLevel(index, "durationMinutes", event.target.value)}
-                                                                aria-label={`Level ${index + 1} duration in minutes`}
-                                                                aria-invalid={rowValidation.durationMinutes ? true : undefined}
-                                                            />
-                                                            {rowValidation.durationMinutes ? <p className="form-error">{rowValidation.durationMinutes}</p> : null}
-                                                        </td>
-                                                        <td className="data-table__action">
-                                                            <button
-                                                                className="icon-button"
-                                                                type="button"
-                                                                onClick={() => removeBlindLevel(index)}
-                                                                disabled={blindLevels.length <= 1}
-                                                                aria-label={`Remove level ${index + 1}`}
-                                                            >
-                                                                ×
-                                                            </button>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                <Toggle
+                                    id="public-room-listing"
+                                    name="isPubliclyListed"
+                                    label="List on the tables page"
+                                    hint="When off, only people with the link can find the table."
+                                    defaultChecked
+                                />
+                                {guestMode === "per-room" ? (
+                                    <Toggle
+                                        id="allow-guests"
+                                        name="allowGuests"
+                                        label="Allow guests"
+                                        hint="Players can join without creating an account."
+                                    />
+                                ) : null}
+                                <Toggle
+                                    id="use-blind-schedule"
+                                    label="Custom blind schedule"
+                                    hint="Replace the default blind levels for this table."
+                                    checked={useBlindSchedule}
+                                    onChange={(checked) => {
+                                        setUseBlindSchedule(checked);
+                                        setBlindScheduleValidation(buildEmptyBlindLevelDraftValidations(blindLevels.length));
+                                        setRoomError(null);
+                                    }}
+                                />
                             </div>
-                        ) : null}
 
+                            {useBlindSchedule ? (
+                                <div className="blind-schedule">
+                                    <div className="blind-schedule__toolbar">
+                                        <p>Each level starts when the previous one ends.</p>
+                                        <button className="button button--secondary button--small" type="button" onClick={addBlindLevel}>
+                                            Add level
+                                        </button>
+                                    </div>
+                                    <div className="data-table-wrap">
+                                        <table className="data-table data-table--compact">
+                                            <thead>
+                                                <tr>
+                                                    <th scope="col">Level</th>
+                                                    <th scope="col">Starts</th>
+                                                    <th scope="col">Small blind</th>
+                                                    <th scope="col">Big blind</th>
+                                                    <th scope="col">Minutes</th>
+                                                    <th scope="col"><span className="visually-hidden">Remove</span></th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {blindLevels.map((level, index) => {
+                                                    const offsetLabel = formatBlindScheduleOffset(getBlindScheduleOffsetMinutes(blindLevels, index));
+                                                    const rowValidation = blindScheduleValidation[index] ?? {};
+
+                                                    return (
+                                                        <tr key={index}>
+                                                            <td className="data-table__muted">{index + 1}</td>
+                                                            <td className="data-table__muted">{offsetLabel}</td>
+                                                            <td>
+                                                                <input
+                                                                    className="control-input control-input--compact"
+                                                                    type="number"
+                                                                    min={1}
+                                                                    step={1}
+                                                                    value={level.smallBlind}
+                                                                    onChange={(event) => updateBlindLevel(index, "smallBlind", event.target.value)}
+                                                                    aria-label={`Level ${index + 1} small blind`}
+                                                                    aria-invalid={rowValidation.smallBlind ? true : undefined}
+                                                                />
+                                                                {rowValidation.smallBlind ? <p className="form-error">{rowValidation.smallBlind}</p> : null}
+                                                            </td>
+                                                            <td>
+                                                                <input
+                                                                    className="control-input control-input--compact"
+                                                                    type="number"
+                                                                    min={1}
+                                                                    step={1}
+                                                                    value={level.bigBlind}
+                                                                    onChange={(event) => updateBlindLevel(index, "bigBlind", event.target.value)}
+                                                                    aria-label={`Level ${index + 1} big blind`}
+                                                                    aria-invalid={rowValidation.bigBlind ? true : undefined}
+                                                                />
+                                                                {rowValidation.bigBlind ? <p className="form-error">{rowValidation.bigBlind}</p> : null}
+                                                            </td>
+                                                            <td>
+                                                                <input
+                                                                    className="control-input control-input--compact"
+                                                                    type="number"
+                                                                    min={1}
+                                                                    step={1}
+                                                                    value={level.durationMinutes}
+                                                                    onChange={(event) => updateBlindLevel(index, "durationMinutes", event.target.value)}
+                                                                    aria-label={`Level ${index + 1} duration in minutes`}
+                                                                    aria-invalid={rowValidation.durationMinutes ? true : undefined}
+                                                                />
+                                                                {rowValidation.durationMinutes ? <p className="form-error">{rowValidation.durationMinutes}</p> : null}
+                                                            </td>
+                                                            <td className="data-table__action">
+                                                                <button
+                                                                    className="icon-button"
+                                                                    type="button"
+                                                                    onClick={() => removeBlindLevel(index)}
+                                                                    disabled={blindLevels.length <= 1}
+                                                                    aria-label={`Remove level ${index + 1}`}
+                                                                >
+                                                                    ×
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            ) : null}
+
+                        </details>
                         <div className="form-footer">
                             {roomError ? <p className="form-error">{roomError}</p> : null}
                             {roomLink ? (
@@ -469,6 +492,34 @@ function Toggle({ checked, children, defaultChecked, hint, id, label, name, onCh
             />
         </div>
     );
+}
+
+interface LastTable {
+    fields: Record<string, string>;
+    blindLevels: BlindLevelDraft[] | null;
+}
+
+function readLastTable(): LastTable | null {
+    try {
+        const stored = JSON.parse(window.localStorage.getItem(LAST_TABLE_STORAGE_KEY) ?? "null") as LastTable | null;
+        return stored?.fields ? stored : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Remembers the setup of a table that opened, without its password. */
+function saveLastTable(formData: FormData, blindLevels: BlindLevelDraft[] | null): LastTable {
+    formData.delete("roomPassword");
+    const lastTable = { fields: Object.fromEntries(formData) as Record<string, string>, blindLevels };
+
+    try {
+        window.localStorage.setItem(LAST_TABLE_STORAGE_KEY, JSON.stringify(lastTable));
+    } catch {
+        // Without storage the setup is only offered until the page closes.
+    }
+
+    return lastTable;
 }
 
 function buildDefaultBlindLevelDrafts(): BlindLevelDraft[] {

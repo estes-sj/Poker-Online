@@ -995,10 +995,6 @@ export function syncPendingAmountDrafts(current: Record<string, string>, entries
     }, {});
 }
 
-export function buildAdminApprovalQueueKey(kind: "seat" | "rebuy", requestId: string): string {
-    return `${kind}:${requestId}`;
-}
-
 export function validateBlindScheduleDraft(draft: AdminOptionsDraft): { rows: BlindLevelDraftValidation[]; errors: string[] } {
     const rows = draft.blindLevels.map(() => ({} as BlindLevelDraftValidation));
     const errors: string[] = [];
