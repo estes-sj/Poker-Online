@@ -285,6 +285,7 @@ export function RoomClient({
     const sessionTokenRef = useRef<string | undefined>(undefined);
     // The hand:actionCount the hero last sent an action for, so a double tap only sends once.
     const sentActionKeyRef = useRef<string | null>(null);
+    const requestAnsweredAtRef = useRef(0);
     const [accountId, setAccountId] = useState<string | undefined>(initialAccountId);
     const [displayName, setDisplayName] = useState("");
     const [roomPassword, setRoomPassword] = useState("");
@@ -1274,6 +1275,15 @@ export function RoomClient({
         })),
     ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)) : [];
     const nextRequest = pendingRequests[0] ?? null;
+
+    function answerNextRequest(approve: boolean) {
+        // The next request takes the same place, so a double tap must not answer it too.
+        if (nextRequest && Date.now() - requestAnsweredAtRef.current > 500) {
+            requestAnsweredAtRef.current = Date.now();
+            void nextRequest.decide(nextRequest.id, approve, approve ? String(nextRequest.chips) : undefined);
+        }
+    }
+
     const availableBotSeatIndices = snapshot ? getAvailableBotSeatIndices(snapshot) : [];
     const defaultBotDisplayName = snapshot ? getNextBotDisplayName(snapshot) : "Bot 1";
     const currentActor = tableSnapshot?.currentHand?.actorAccountId
@@ -1491,10 +1501,10 @@ export function RoomClient({
                             <strong>{nextRequest.text}</strong>
                             {formatNumber(nextRequest.chips)} chips{pendingRequests.length > 1 ? `, ${pendingRequests.length - 1} more waiting` : ""}
                         </span>
-                        <button className="table-status-rack__control" type="button" onClick={() => void nextRequest.decide(nextRequest.id, false)} disabled={isMutating}>
+                        <button className="table-status-rack__control" type="button" onClick={() => answerNextRequest(false)} disabled={isMutating}>
                             No
                         </button>
-                        <button className="table-status-rack__control table-status-rack__control--primary" type="button" onClick={() => void nextRequest.decide(nextRequest.id, true, String(nextRequest.chips))} disabled={isMutating}>
+                        <button className="table-status-rack__control table-status-rack__control--primary" type="button" onClick={() => answerNextRequest(true)} disabled={isMutating}>
                             {nextRequest.approveLabel}
                         </button>
                     </div>

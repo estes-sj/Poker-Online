@@ -623,15 +623,9 @@ html[lang] .room-shell--phone .table-center__status:not(.table-center__status--y
   color: #fff;
 }
 
-/* The next request takes the same place, so a double tap must not answer it too. */
 @keyframes request-in {
   from {
     opacity: 0;
-    pointer-events: none;
-  }
-
-  99% {
-    pointer-events: none;
   }
 }
 

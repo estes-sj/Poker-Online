@@ -531,6 +531,11 @@ describe("a full table mashing buttons", () => {
           snapshot.pendingRebuyRequests.forEach((entry) => moves.push(["rebuy-request/decision", { requestId: entry.id, approved: true }], ["rebuy-request/decision", { requestId: entry.id, approved: true }]));
           moves.push(["start", {}]);
 
+          // A pause and a resume sent together can land in either order.
+          if (snapshot.status === "paused") {
+            moves.push(["admin/pause", { isPaused: false }]);
+          }
+
           if (Math.random() < 0.05) {
             moves.push(["admin/wash-hand", {}], ["admin/pause", { isPaused: true }], ["admin/pause", { isPaused: false }]);
           }
